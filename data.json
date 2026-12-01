@@ -1,129 +1,149 @@
 {
-  "updatedAt": "2026-11-30 22:29 UTC",
+  "updatedAt": "2026-12-01 19:12 UTC",
   "ibkrSyncStatus": "LIVE",
   "ibkrError": null,
-  "ibkrPositionsUpdatedAt": "2026-11-30 22:29 UTC",
+  "ibkrPositionsUpdatedAt": "2026-12-01 19:12 UTC",
   "costBasisUpdatedAt": "2026-11-30 22:29 UTC",
-  "costBasisFallback": null,
-  "gbpUsdRate": 1.3045,
-  "freeCash": 65.82,
+  "costBasisFallback": {
+    "tickers": [
+      "CSH2",
+      "EXCS",
+      "LQQ3",
+      "SGLN",
+      "SJPA",
+      "VERX",
+      "VNRT",
+      "XWES",
+      "XWHS",
+      "XWUS"
+    ],
+    "fromUpdatedAt": "2026-11-30 22:29 UTC",
+    "reason": "IBKR Flex 回傳成本價為 0，已沿用上一次有效成本價頂替"
+  },
+  "gbpUsdRate": 1.3016,
+  "freeCash": 58.1,
   "ibkrPositions": {
     "CSH2": {
-      "position": 4717.0,
+      "position": 5455.0,
       "avgPrice": 4.95,
-      "costBasis": 23349.13
+      "costBasis": 27002.25
     },
     "EXCS": {
-      "position": 1780.0,
+      "position": 2332.0,
       "avgPrice": 4.9565,
-      "costBasis": 8822.5
+      "costBasis": 11558.56
     },
     "LQQ3": {
-      "position": 21.0,
+      "position": 10.0,
       "avgPrice": 202.8657,
-      "costBasis": 4260.18
+      "costBasis": 2028.66
     },
-    "MIDD": {
-      "position": 525.0,
-      "avgPrice": 20.3736,
-      "costBasis": 10696.14
-    },
-    "SAUS": {
-      "position": 239.0,
-      "avgPrice": 43.898,
-      "costBasis": 10491.63
+    "SGLN": {
+      "position": 113.0,
+      "avgPrice": 0.0,
+      "costBasis": 0.0
     },
     "SJPA": {
-      "position": 191.0,
+      "position": 205.0,
       "avgPrice": 53.0813,
-      "costBasis": 10138.54
+      "costBasis": 10881.67
     },
     "VERX": {
-      "position": 266.0,
+      "position": 293.0,
       "avgPrice": 40.4067,
-      "costBasis": 10748.17
+      "costBasis": 11839.16
     },
     "VNRT": {
-      "position": 225.0,
+      "position": 179.0,
       "avgPrice": 126.6201,
-      "costBasis": 28489.52
+      "costBasis": 22665.0
     },
-    "IGLN": {
-      "position": 110.0,
-      "avgPrice": 66.1214,
-      "costBasis": 7273.35
+    "XWES": {
+      "position": 131.0,
+      "avgPrice": 0.0,
+      "costBasis": 0.0
+    },
+    "XWHS": {
+      "position": 142.0,
+      "avgPrice": 0.0,
+      "costBasis": 0.0
+    },
+    "XWUS": {
+      "position": 200.0,
+      "avgPrice": 0.0,
+      "costBasis": 0.0
     }
   },
   "marketData": {
     "CSH2": {
-      "priceGbp": 5.051,
-      "rsi2": 60.82,
-      "rsi14": 88.82,
+      "priceGbp": 5.052,
+      "rsi2": 78.03,
+      "rsi14": 89.59,
       "ma4": 5.05,
       "ma30": 5.04
     },
     "VNRT": {
-      "priceGbp": 137.298,
-      "rsi2": 85.93,
-      "rsi14": 50.89,
-      "ma4": 134.45,
-      "ma30": 137.61
+      "priceGbp": 138.765,
+      "rsi2": 91.86,
+      "rsi14": 53.8,
+      "ma4": 136.51,
+      "ma30": 137.54
     },
     "MIDD": {
-      "priceGbp": 22.345,
-      "rsi2": 52.81,
-      "rsi14": 47.29,
-      "ma4": 22.25,
+      "priceGbp": 22.44,
+      "rsi2": 67.8,
+      "rsi14": 49.23,
+      "ma4": 22.39,
       "ma30": 22.58
     },
     "VERX": {
-      "priceGbp": 41.46,
-      "rsi2": 78.99,
-      "rsi14": 48.64,
-      "ma4": 41.1,
-      "ma30": 41.64
+      "priceGbp": 41.79,
+      "rsi2": 90.95,
+      "rsi14": 51.87,
+      "ma4": 41.45,
+      "ma30": 41.66
     },
     "SJPA": {
-      "priceGbp": 59.59,
-      "rsi2": 92.91,
-      "rsi14": 52.59,
-      "ma4": 58.18,
-      "ma30": 59.31
+      "priceGbp": 60.48,
+      "rsi2": 96.42,
+      "rsi14": 56.59,
+      "ma4": 59.11,
+      "ma30": 59.28
     },
     "SAUS": {
-      "priceGbp": 46.545,
-      "rsi2": 90.93,
-      "rsi14": 49.74,
-      "ma4": 45.78,
-      "ma30": 47.02
+      "priceGbp": 47.205,
+      "rsi2": 96.15,
+      "rsi14": 55.17,
+      "ma4": 46.39,
+      "ma30": 47.01
     },
     "EXCS": {
-      "priceGbp": 6.455,
-      "rsi2": 89.31,
-      "rsi14": 52.84,
-      "ma4": 6.12,
+      "priceGbp": 6.575,
+      "rsi2": 92.92,
+      "rsi14": 55.19,
+      "ma4": 6.32,
       "ma30": 6.34
     },
     "IGLN": {
-      "priceGbp": 70.3375,
-      "rsi2": 72.13,
-      "rsi14": 39.05,
-      "ma4": 69.22,
-      "ma30": 75.36
+      "priceGbp": 69.8975,
+      "rsi2": 47.16,
+      "rsi14": 38.08,
+      "ma4": 69.95,
+      "ma30": 75.02
     },
     "LQQ3": {
-      "priceGbp": 223.14,
-      "rsi2": 82.57,
-      "rsi14": 44.26,
-      "ma4": 204.66,
-      "ma30": 253.72
+      "priceGbp": 234.45,
+      "rsi2": 90.6,
+      "rsi14": 47.49,
+      "ma4": 218.71,
+      "ma30": 251.28
     },
     "CRUD": {
-      "priceGbp": 16.448,
-      "rsi2": 73.55,
-      "rsi14": 44.16,
-      "ma4": 16.33,
-      "ma30": 17.48
+      "priceGbp": 17.04,
+      "rsi2": 92.74,
+      "rsi14": 51.83,
+      "ma4": 16.54,
+      "ma30": 17.43
     }
   }
 }
