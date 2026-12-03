@@ -1,11 +1,11 @@
 {
-  "updatedAt": "2026-12-03 19:17 UTC",
+  "updatedAt": "2026-12-03 23:02 UTC",
   "ibkrSyncStatus": "LIVE",
   "ibkrError": null,
-  "ibkrPositionsUpdatedAt": "2026-12-03 19:17 UTC",
-  "costBasisUpdatedAt": "2026-12-03 19:17 UTC",
+  "ibkrPositionsUpdatedAt": "2026-12-03 23:02 UTC",
+  "costBasisUpdatedAt": "2026-12-03 23:02 UTC",
   "costBasisFallback": null,
-  "gbpUsdRate": 1.2978,
+  "gbpUsdRate": 1.2972,
   "freeCash": 58.1,
   "ibkrPositions": {
     "CSH2": {
