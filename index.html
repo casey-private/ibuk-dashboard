@@ -2120,17 +2120,17 @@
           {/* 4 張核心 KPI 監控卡片 */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 my-6">
             {/* KPI 1: Total NAV */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg relative overflow-hidden">
-              <div className="flex justify-between items-start gap-2">
-                <div>
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg relative flex flex-col justify-between min-w-0">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                   <p className="text-xs font-medium text-slate-400 uppercase tracking-wider">總資產淨值 (Total NAV)</p>
-                  <h2 className="text-2xl sm:text-3xl font-bold text-white mono mt-1.5 whitespace-nowrap">{fmtGBP(totalNAV)}</h2>
+                  <span className="p-1.5 bg-slate-800 rounded-lg text-slate-300 shrink-0 text-xs">
+                    <i className="fas fa-wallet"></i>
+                  </span>
                 </div>
-                <span className="p-2 bg-slate-800 rounded-lg text-slate-300 shrink-0">
-                  <i className="fas fa-wallet"></i>
-                </span>
+                <h2 className="text-2xl xl:text-3xl font-bold text-white mono mt-2 whitespace-nowrap">{fmtGBP(totalNAV)}</h2>
               </div>
-              <div className="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-xs gap-2">
+              <div className="mt-3 pt-3 border-t border-slate-800/80 flex flex-wrap justify-between items-center text-xs gap-x-2 gap-y-1">
                 <span className="text-slate-400 whitespace-nowrap">持倉: <span className="text-slate-200 mono">{fmtGBP(totalPositionsVal)}</span></span>
                 <span className={`mono font-medium whitespace-nowrap ${totalUnrealizedPnL >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                   {totalUnrealizedPnL >= 0 ? '+' : ''}{fmtGBP(totalUnrealizedPnL)} ({fmtNum(totalPnLPct, 2)}%)
@@ -2139,39 +2139,39 @@
             </div>
 
             {/* KPI 2: 統一口徑 CSH2 兩級階梯佔比 */}
-            <div className={`bg-slate-900 border rounded-2xl p-5 shadow-lg relative overflow-hidden ${csh2TierMeta.border}`}>
-              <div className="flex justify-between items-start gap-2">
-                <div>
+            <div className={`bg-slate-900 border rounded-2xl p-4 sm:p-5 shadow-lg relative flex flex-col justify-between min-w-0 ${csh2TierMeta.border}`}>
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
                   <p className="text-xs font-medium text-slate-400 uppercase tracking-wider">CSH2 統一防守佔比</p>
-                  <div className="flex items-baseline gap-2 mt-1.5">
-                    <h2 className={`text-2xl sm:text-3xl font-bold mono whitespace-nowrap ${csh2TierMeta.text}`}>
-                      {fmtNum(csh2Pct, 2)}%
-                    </h2>
-                    <span className="text-xs text-slate-400 whitespace-nowrap">/ Total NAV</span>
-                  </div>
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 ${csh2TierMeta.badge}`}>
+                    {csh2TierMeta.label}
+                  </span>
                 </div>
-                <span className={`px-2 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${csh2TierMeta.badge}`}>
-                  {csh2TierMeta.label}
-                </span>
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-2">
+                  <h2 className={`text-2xl xl:text-3xl font-bold mono whitespace-nowrap ${csh2TierMeta.text}`}>
+                    {fmtNum(csh2Pct, 2)}%
+                  </h2>
+                  <span className="text-xs text-slate-400 whitespace-nowrap">/ Total NAV</span>
+                </div>
               </div>
-              <div className="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-[11px] gap-2">
+              <div className="mt-3 pt-3 border-t border-slate-800/80 flex flex-wrap justify-between items-center text-[11px] gap-x-2 gap-y-1">
                 <span className="text-slate-400 whitespace-nowrap">市值: <span className="text-slate-200 mono">{fmtGBP(csh2Value)}</span></span>
-                <span className="text-slate-400 truncate" title={csh2TierMeta.rule}>{csh2TierMeta.rule}</span>
+                <span className="text-slate-400 truncate max-w-full" title={csh2TierMeta.rule}>{csh2TierMeta.rule}</span>
               </div>
             </div>
 
             {/* KPI 3: 總流動性儲備 */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg relative overflow-hidden">
-              <div className="flex justify-between items-start gap-2">
-                <div>
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg relative flex flex-col justify-between min-w-0">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
                   <p className="text-xs font-medium text-slate-400 uppercase tracking-wider">總流動性 (CSH2+現金)</p>
-                  <h2 className="text-2xl sm:text-3xl font-bold text-cyan-400 mono mt-1.5 whitespace-nowrap">{fmtGBP(totalLiquidity)}</h2>
+                  <span className="px-2 py-0.5 rounded-lg bg-cyan-950 text-cyan-300 border border-cyan-800/50 text-xs mono font-semibold whitespace-nowrap shrink-0">
+                    {fmtNum(totalLiquidityPct, 2)}%
+                  </span>
                 </div>
-                <span className="px-2 py-1 rounded-lg bg-cyan-950 text-cyan-300 border border-cyan-800/50 text-xs mono font-semibold whitespace-nowrap">
-                  {fmtNum(totalLiquidityPct, 2)}%
-                </span>
+                <h2 className="text-2xl xl:text-3xl font-bold text-cyan-400 mono mt-2 whitespace-nowrap">{fmtGBP(totalLiquidity)}</h2>
               </div>
-              <div className="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-xs gap-2">
+              <div className="mt-3 pt-3 border-t border-slate-800/80 flex flex-wrap justify-between items-center text-xs gap-x-2 gap-y-1">
                 <span className="text-slate-400 whitespace-nowrap">自由現金 (Free Cash):</span>
                 <div className="flex items-center gap-1">
                   <span className="text-slate-400">£</span>
@@ -2189,30 +2189,30 @@
             </div>
 
             {/* KPI 4: 雙引擎加速器池 (5.0% 上限) */}
-            <div className="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 shadow-lg relative overflow-hidden">
-              <div className="flex justify-between items-start gap-2">
-                <div>
-                  <p className="text-xs font-medium text-indigo-300 uppercase tracking-wider">雙引擎加速器池 (5%上限)</p>
-                  <div className="flex items-baseline gap-2 mt-1.5">
-                    <h2 className="text-2xl sm:text-3xl font-bold text-white mono whitespace-nowrap">
-                      {fmtGBP(accelTotalVal)}
-                    </h2>
-                    <span className="text-xs mono font-semibold text-indigo-300 whitespace-nowrap">
-                      {fmtNum(accelTotalPct, 2)}%
-                    </span>
-                  </div>
+            <div className="bg-slate-900 border border-indigo-500/30 rounded-2xl p-4 sm:p-5 shadow-lg relative flex flex-col justify-between min-w-0">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                  <p className="text-xs font-medium text-indigo-300 uppercase tracking-wider">雙引擎加速器池 (5%)</p>
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 ${
+                    quantEngine.legacyOpen
+                      ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/40'
+                      : 'bg-slate-800 text-slate-200 border border-slate-700'
+                  }`}>
+                    {quantEngine.legacyOpen ? `🔄 過渡 ${quantEngine.lqq3DaysHeld}/30D` : `可用 ${quantEngine.maxAccelShots} 注`}
+                  </span>
                 </div>
-                <span className={`px-2 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${
-                  quantEngine.legacyOpen
-                    ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/40'
-                    : 'bg-slate-800 text-slate-200 border border-slate-700'
-                }`}>
-                  {quantEngine.legacyOpen ? `🔄 過渡 ${quantEngine.lqq3DaysHeld}/30D` : `可用 ${quantEngine.maxAccelShots} 注`}
-                </span>
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-2">
+                  <h2 className="text-2xl xl:text-3xl font-bold text-white mono whitespace-nowrap">
+                    {fmtGBP(accelTotalVal)}
+                  </h2>
+                  <span className="text-xs mono font-semibold text-indigo-300 whitespace-nowrap">
+                    {fmtNum(accelTotalPct, 2)}%
+                  </span>
+                </div>
               </div>
-              <div className="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-[11px] gap-2">
+              <div className="mt-3 pt-3 border-t border-slate-800/80 flex flex-wrap justify-between items-center text-[11px] gap-x-2 gap-y-1">
                 <span className="text-slate-400 whitespace-nowrap">
-                  扣核心買入後 CSH2: <span className={`mono font-bold ${quantEngine.postCoreCsh2Pct >= 20.0 ? 'text-emerald-400' : 'text-amber-400'}`}>{fmtNum(quantEngine.postCoreCsh2Pct, 1)}%</span>
+                  扣核心後 CSH2: <span className={`mono font-bold ${quantEngine.postCoreCsh2Pct >= 20.0 ? 'text-emerald-400' : 'text-amber-400'}`}>{fmtNum(quantEngine.postCoreCsh2Pct, 1)}%</span>
                 </span>
                 <span className="text-slate-400 whitespace-nowrap">
                   單注 2.5%: <span className="mono text-slate-200">{fmtGBP(quantEngine.singleShotBudgetGbp)}</span>
@@ -2328,8 +2328,8 @@
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="bg-slate-950/95 text-slate-400 text-[11px] uppercase tracking-wider border-b border-slate-800">
-                        <th className="py-3.5 px-3 sm:px-4 font-semibold sticky left-0 z-20 bg-slate-950 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.6)]">代號 / 名稱</th>
+                      <tr className="bg-slate-950 text-slate-400 text-[11px] uppercase tracking-wider border-b border-slate-800">
+                        <th className="py-3.5 px-3 sm:px-4 font-semibold sticky left-0 z-20 bg-slate-950 border-r border-slate-800 shadow-[inset_-1px_0_0_0_rgba(51,65,85,0.85),6px_0_12px_-4px_rgba(2,6,23,0.9)]">代號 / 名稱</th>
                         <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">持倉股數</th>
                         <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">平均成本 (£)</th>
                         <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">最新收市 (£)</th>
@@ -2353,7 +2353,7 @@
 
                         return (
                           <tr key={row.ticker} className="group hover:bg-slate-800/40 transition">
-                            <td className="py-3.5 px-3 sm:px-4 sticky left-0 z-10 bg-slate-900 group-hover:bg-slate-800 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.6)] max-w-[155px] sm:max-w-none">
+                            <td className="py-3.5 px-3 sm:px-4 sticky left-0 z-10 bg-slate-900 group-hover:bg-slate-800 border-r border-slate-800 shadow-[inset_-1px_0_0_0_rgba(51,65,85,0.85),6px_0_12px_-4px_rgba(2,6,23,0.9)] max-w-[155px] sm:max-w-none">
                               <div className="flex items-center gap-2">
                                 <span className={`font-bold mono px-2 py-0.5 rounded text-xs shrink-0 ${
                                   row.category === 'defensive' ? 'bg-emerald-500/20 text-emerald-300' :
@@ -2486,8 +2486,8 @@
                       })}
 
                       {/* 自由現金總結行 */}
-                      <tr className="bg-slate-950/80 font-medium border-t-2 border-slate-800">
-                        <td className="py-3.5 px-3 sm:px-4 sticky left-0 z-10 bg-slate-950 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.6)] max-w-[155px] sm:max-w-none">
+                      <tr className="bg-slate-950 font-medium border-t-2 border-slate-800">
+                        <td className="py-3.5 px-3 sm:px-4 sticky left-0 z-10 bg-slate-950 border-r border-slate-800 shadow-[inset_-1px_0_0_0_rgba(51,65,85,0.85),6px_0_12px_-4px_rgba(2,6,23,0.9)] max-w-[155px] sm:max-w-none">
                           <div className="flex items-center gap-2">
                             <span className="font-bold mono px-2 py-0.5 rounded text-xs bg-cyan-500/20 text-cyan-300 shrink-0">CASH</span>
                             <div className="min-w-0">
