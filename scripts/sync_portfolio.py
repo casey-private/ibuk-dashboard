@@ -159,6 +159,7 @@ def fetch_ibkr_flex_positions():
     free_cash = None
     found_base_summary = False
 
+    section_map = {}  # sec_code -> ('POS' | 'CASH' | 'OTHER', cols)
     pos_headers = None
     cash_headers = None
     active_section = None  # 'POS' or 'CASH'
@@ -179,23 +180,30 @@ def fetch_ibkr_flex_positions():
             sec_code = row[1].upper()
             cols = row[2:]
             if "Symbol" in cols and "Quantity" in cols:
+                section_map[sec_code] = ("POS", cols)
                 pos_headers = cols
                 print(f"📋 偵測到持倉區塊 ({sec_code}): {cols}")
             elif "EndingCash" in cols or "EndingSettledCash" in cols:
+                section_map[sec_code] = ("CASH", cols)
                 cash_headers = cols
                 print(f"💰 偵測到現金區塊 ({sec_code}): {cols}")
+            else:
+                section_map[sec_code] = ("OTHER", cols)
             continue
 
         if first == "DATA" and len(row) >= 3:
             sec_code = row[1].upper()
             vals = row[2:]
-            if pos_headers and len(vals) >= 2 and ("Symbol" in pos_headers):
-                row_dict = dict(zip(pos_headers, vals))
+            sec_info = section_map.get(sec_code)
+            if not sec_info:
+                continue
+            sec_type, sec_cols = sec_info
+            if sec_type == "POS":
+                row_dict = dict(zip(sec_cols, vals))
                 if row_dict.get("Symbol") and parse_float(row_dict.get("Quantity")) is not None:
                     _extract_position(row_dict, positions)
-                    continue
-            if cash_headers and ("EndingCash" in cash_headers or "EndingSettledCash" in cash_headers):
-                row_dict = dict(zip(cash_headers, vals))
+            elif sec_type == "CASH":
+                row_dict = dict(zip(sec_cols, vals))
                 cash_val, is_base = _extract_cash(row_dict)
                 if cash_val is not None and (is_base or not found_base_summary):
                     free_cash = cash_val

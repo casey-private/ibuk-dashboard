@@ -688,22 +688,35 @@
             zeroCostTickers.push(h.ticker);
           }
 
-          let nextPosition = (p && p.position !== undefined) ? p.position : h.position;
-          let nextAvgPrice = (p && p.avgPrice > 0) ? p.avgPrice : h.avgPrice;
-          let nextCostBasis = (p && p.costBasis > 0) ? p.costBasis : h.costBasis;
+          const hasManualPosOv = Boolean(ov && ov.positions && ov.positions[h.ticker] !== undefined);
+          const hasManualAvgOv = Boolean(ov && ov.avgPrices && ov.avgPrices[h.ticker] !== undefined);
+          const hasManualCostOv = Boolean(ov && ov.costBases && ov.costBases[h.ticker] !== undefined);
+          const isClosedInCloud = hasCloudPositions && (!p || Number(p.position) === 0);
+
+          let nextPosition = isClosedInCloud
+            ? 0
+            : ((p && p.position !== undefined) ? p.position : h.position);
+          let nextAvgPrice = isClosedInCloud
+            ? 0
+            : ((p && p.avgPrice > 0) ? p.avgPrice : h.avgPrice);
+          let nextCostBasis = isClosedInCloud
+            ? 0
+            : ((p && p.costBasis > 0) ? p.costBasis : h.costBasis);
           let nextPrice = (m && m.priceGbp > 0) ? m.priceGbp : (h.price > 0 ? h.price : (nextAvgPrice > 0 ? nextAvgPrice : 1));
 
           if (ov) {
-            if (ov.positions && ov.positions[h.ticker] !== undefined) {
+            if (hasManualAvgOv) {
+              nextAvgPrice = ov.avgPrices[h.ticker];
+            } else if (hasManualPosOv && ov.positions[h.ticker] > 0 && nextAvgPrice <= 0 && h.avgPrice > 0) {
+              nextAvgPrice = h.avgPrice;
+            }
+            if (hasManualPosOv) {
               nextPosition = ov.positions[h.ticker];
-              if (!ov.costBases || ov.costBases[h.ticker] === undefined) {
+              if (!hasManualCostOv) {
                 nextCostBasis = nextPosition * nextAvgPrice;
               }
             }
-            if (ov.avgPrices && ov.avgPrices[h.ticker] !== undefined) {
-              nextAvgPrice = ov.avgPrices[h.ticker];
-            }
-            if (ov.costBases && ov.costBases[h.ticker] !== undefined) {
+            if (hasManualCostOv) {
               nextCostBasis = ov.costBases[h.ticker];
             }
             if (ov.prices && ov.prices[h.ticker] !== undefined && ov.prices[h.ticker] > 0) {
