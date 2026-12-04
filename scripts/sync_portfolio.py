@@ -31,19 +31,23 @@ _load_local_dotenv()
 IBKR_TOKEN = os.environ.get("IBKR_TOKEN", "").strip()
 IBKR_QUERY_ID = os.environ.get("IBKR_QUERY_ID", "").strip()
 
-# 2. 倫敦交易所 (LSE) ETF 元數據與單位設定
-# 注意：IGLN.L 與 CRUD.L 在倫敦交易所報價本身已為英鎊 (GBP)，無需再除以 GBP/USD 匯率
+# 2. 倫敦交易所 (LSE) ETF 元數據與單位設定 (RULES.md v3.0 — Standalone Option 4A)
+# 核心 9 隻 (100% GBP 結算) + 雙引擎加速器 2 隻 (LQQ3 為 GBp÷100，CRUD 為 USD÷GBPUSD=X)
+# 已退場移除：MIDD, SAUS, IGLN
 LSE_ASSETS = [
+    # Core Portfolio (95.0% Target)
     {"ticker": "CSH2", "yahoo": "CSH2.L", "is_pence": True, "is_usd": False},
     {"ticker": "VNRT", "yahoo": "VNRT.L", "is_pence": False, "is_usd": False},
-    {"ticker": "MIDD", "yahoo": "MIDD.L", "is_pence": True, "is_usd": False},
-    {"ticker": "VERX", "yahoo": "VERX.L", "is_pence": False, "is_usd": False},
-    {"ticker": "SJPA", "yahoo": "SJPA.L", "is_pence": True, "is_usd": False},
-    {"ticker": "SAUS", "yahoo": "SAUS.L", "is_pence": True, "is_usd": False},
     {"ticker": "EXCS", "yahoo": "EXCS.L", "is_pence": False, "is_usd": False},
-    {"ticker": "IGLN", "yahoo": "IGLN.L", "is_pence": False, "is_usd": False},
+    {"ticker": "SJPA", "yahoo": "SJPA.L", "is_pence": True, "is_usd": False},
+    {"ticker": "VERX", "yahoo": "VERX.L", "is_pence": False, "is_usd": False},
+    {"ticker": "XWHS", "yahoo": "XWHS.L", "is_pence": False, "is_usd": False},
+    {"ticker": "XWUS", "yahoo": "XWUS.L", "is_pence": False, "is_usd": False},
+    {"ticker": "XWES", "yahoo": "XWES.L", "is_pence": False, "is_usd": False},
+    {"ticker": "SGLN", "yahoo": "SGLN.L", "is_pence": True, "is_usd": False},
+    # Dual-Engine Accelerator Pool (5.0% Cap = 2.5% + 2.5%)
     {"ticker": "LQQ3", "yahoo": "LQQ3.L", "is_pence": True, "is_usd": False},
-    {"ticker": "CRUD", "yahoo": "CRUD.L", "is_pence": False, "is_usd": False},
+    {"ticker": "CRUD", "yahoo": "CRUD.L", "is_pence": False, "is_usd": True},
 ]
 
 def http_get_text(url, retries=4, delay=3):
@@ -277,12 +281,17 @@ def _extract_cash(row_dict):
     return None, False
 
 def compute_wilder_indicators(closes):
-    """100% 還原 Excel Data_XXX 的 Wilder 平滑 RSI(2), RSI(14) 與 MA4, MA30"""
+    """計算 Wilder 平滑 RSI(2), RSI(14) 與 SMA MA4, MA30, MA200 及 DD20 (RULES.md v3.0)"""
     if not closes or len(closes) < 16:
         return None
 
     ma4 = sum(closes[-4:]) / min(4, len(closes))
     ma30 = sum(closes[-30:]) / min(30, len(closes))
+    ma200 = (sum(closes[-200:]) / 200.0) if len(closes) >= 200 else None
+
+    recent_20 = closes[-20:]
+    rolling_20_max = max(recent_20)
+    dd20 = ((closes[-1] / rolling_20_max) - 1.0) if rolling_20_max > 0 else 0.0
 
     gains = []
     losses = []
@@ -297,7 +306,10 @@ def compute_wilder_indicators(closes):
     for i in range(2, len(gains)):
         avg_g2 = (avg_g2 * 1.0 + gains[i]) / 2.0
         avg_l2 = (avg_l2 * 1.0 + losses[i]) / 2.0
-    rsi2 = 100.0 if avg_l2 == 0 else 100.0 - (100.0 / (1.0 + (avg_g2 / avg_l2)))
+    if avg_l2 == 0:
+        rsi2 = 50.0 if avg_g2 == 0 else 100.0
+    else:
+        rsi2 = 100.0 - (100.0 / (1.0 + (avg_g2 / avg_l2)))
 
     # Wilder RSI(14)
     avg_g14 = sum(gains[:14]) / 14.0
@@ -305,28 +317,89 @@ def compute_wilder_indicators(closes):
     for i in range(14, len(gains)):
         avg_g14 = (avg_g14 * 13.0 + gains[i]) / 14.0
         avg_l14 = (avg_l14 * 13.0 + losses[i]) / 14.0
-    rsi14 = 100.0 if avg_l14 == 0 else 100.0 - (100.0 / (1.0 + (avg_g14 / avg_l14)))
+    if avg_l14 == 0:
+        rsi14 = 50.0 if avg_g14 == 0 else 100.0
+    else:
+        rsi14 = 100.0 - (100.0 / (1.0 + (avg_g14 / avg_l14)))
 
     return {
         "latestRaw": closes[-1],
         "rsi2": round(rsi2, 2),
         "rsi14": round(rsi14, 2),
-        "ma4": round(ma4, 3),
-        "ma30": round(ma30, 3),
+        "ma4": round(ma4, 4),
+        "ma30": round(ma30, 4),
+        "ma200": round(ma200, 4) if ma200 is not None else None,
+        "dd20Pct": round(dd20 * 100.0, 2),
     }
 
+def extract_completed_daily_closes(result, now_ts=None):
+    """
+    Zero Look-Ahead / Close-Price Integrity：
+    1. 絕不使用 intraday regularMarketPrice 覆蓋官方收市價。
+    2. 比對 Yahoo chart meta.currentTradingPeriod.regular 與當前 UTC 時間：
+       若最新交易時段尚未結束 (now_ts < regular.end)，排除屬於該未收市時段 (ts >= regular.start) 之日內 K 線，
+       確保所有指標嚴格基於已完成之 T-1 官方日線收市價。
+    3. 依交易所當地日曆日期去重，避免同日重複列扭曲 RSI/MA/DD20。
+    """
+    if not result:
+        return []
+    if now_ts is None:
+        now_ts = time.time()
+
+    meta = result.get("meta") or {}
+    gmtoffset = meta.get("gmtoffset") or 0
+    regular = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
+    reg_start = regular.get("start")
+    reg_end = regular.get("end")
+
+    timestamps = result.get("timestamp") or []
+    quotes = (result.get("indicators") or {}).get("quote") or [{}]
+    raw_closes = (quotes[0] or {}).get("close") or []
+
+    if not timestamps:
+        return [float(c) for c in raw_closes if c is not None and float(c) > 0]
+
+    is_session_unclosed = (
+        reg_start is not None
+        and reg_end is not None
+        and now_ts < reg_end
+    )
+
+    daily_by_day = {}
+    day_order = []
+    for ts, c in zip(timestamps, raw_closes):
+        if ts is None or c is None:
+            continue
+        c_val = float(c)
+        if c_val <= 0:
+            continue
+        if is_session_unclosed and ts >= reg_start:
+            continue
+        day_key = int((ts + gmtoffset) // 86400)
+        if day_key not in daily_by_day:
+            day_order.append(day_key)
+        daily_by_day[day_key] = c_val
+
+    return [daily_by_day[d] for d in day_order]
+
 def fetch_yahoo_lse_series(symbol):
-    """直接從伺服器抓取 Yahoo Finance LSE 3 個月日線（無任何 CORS 限制）"""
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range=3mo&interval=1d"
-    raw = http_get_text(url)
-    data = json.loads(raw)
-    result = data["chart"]["result"][0]
-    raw_closes = result["indicators"]["quote"][0]["close"]
-    closes = [float(c) for c in raw_closes if c is not None]
-    meta_price = result.get("meta", {}).get("regularMarketPrice")
-    if meta_price is not None and closes:
-        closes[-1] = float(meta_price)
-    return closes
+    """直接從伺服器抓取 Yahoo Finance 2 年日線（≥250 交易日供計算 MA200 與 DD20，嚴格零前瞻）"""
+    endpoints = [
+        f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range=2y&interval=1d",
+        f"https://query2.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range=2y&interval=1d",
+    ]
+    last_err = None
+    for url in endpoints:
+        try:
+            raw = http_get_text(url)
+            data = json.loads(raw)
+            result = data["chart"]["result"][0]
+            closes = extract_completed_daily_closes(result)
+            if closes:
+                return closes
+        except Exception as e:
+            last_err = e
+    raise last_err or RuntimeError(f"無法抓取 {symbol} 日線數據")
 
 def main():
     now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -409,15 +482,20 @@ def main():
         cost_basis_updated_at = prev_data.get("costBasisUpdatedAt") or prev_data.get("updatedAt")
         cost_basis_fallback = prev_data.get("costBasisFallback")
 
-    gbp_usd = prev_data.get("gbpUsdRate", 1.318)
+    gbp_usd = prev_data.get("gbpUsdRate") or 1.318
+    if not isinstance(gbp_usd, (int, float)) or gbp_usd <= 0:
+        gbp_usd = 1.318
     try:
         fx_closes = fetch_yahoo_lse_series("GBPUSD=X")
-        if fx_closes:
+        if fx_closes and fx_closes[-1] > 0:
             gbp_usd = round(fx_closes[-1], 4)
     except Exception as e:
         print(f"⚠️ GBP/USD 匯率抓取失敗，沿用預設值: {e}")
 
-    market_data = dict(prev_data.get("marketData", {}))
+    prev_market = prev_data.get("marketData") or {}
+    active_tickers = {a["ticker"] for a in LSE_ASSETS}
+    market_data = {t: v for t, v in prev_market.items() if t in active_tickers}
+
     for asset in LSE_ASSETS:
         t = asset["ticker"]
         try:
@@ -427,23 +505,34 @@ def main():
                 price_gbp = ind["latestRaw"]
                 ma4_gbp = ind["ma4"]
                 ma30_gbp = ind["ma30"]
+                ma200_gbp = ind["ma200"]
                 if asset["is_pence"]:
                     price_gbp /= 100.0
                     ma4_gbp /= 100.0
                     ma30_gbp /= 100.0
+                    if ma200_gbp is not None:
+                        ma200_gbp /= 100.0
                 if asset["is_usd"]:
                     price_gbp /= gbp_usd
                     ma4_gbp /= gbp_usd
                     ma30_gbp /= gbp_usd
+                    if ma200_gbp is not None:
+                        ma200_gbp /= gbp_usd
 
                 market_data[t] = {
                     "priceGbp": round(price_gbp, 4),
                     "rsi2": ind["rsi2"],
                     "rsi14": ind["rsi14"],
-                    "ma4": round(ma4_gbp, 2),
-                    "ma30": round(ma30_gbp, 2),
+                    "ma4": round(ma4_gbp, 4),
+                    "ma30": round(ma30_gbp, 4),
+                    "ma200": round(ma200_gbp, 4) if ma200_gbp is not None else None,
+                    "dd20Pct": ind["dd20Pct"],
                 }
-                print(f"✅ {asset['yahoo']}: £{price_gbp:.4f} | RSI(2)={ind['rsi2']} | MA4=£{ma4_gbp:.2f}")
+                ma200_str = f"£{ma200_gbp:.2f}" if ma200_gbp is not None else "N/A"
+                print(
+                    f"✅ {asset['yahoo']}: £{price_gbp:.4f} | RSI(2)={ind['rsi2']} "
+                    f"| MA200={ma200_str} | DD20={ind['dd20Pct']}% (bars={len(closes)})"
+                )
         except Exception as e:
             print(f"❌ {asset['yahoo']} 抓取失敗（保留舊值）: {e}")
 

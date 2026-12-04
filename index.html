@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>IBUK 量化投資組合儀表板 | Quant Portfolio Tracker</title>
+  <title>IBUK 量化投資組合儀表板 v3.0 | Quant Portfolio Tracker</title>
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -66,212 +66,359 @@
   <script type="text/babel">
     const { useState, useEffect, useMemo } = React;
 
-    // --- 預設初始數據（11月24日最新校正快照） ---
+    // --- 安全 LocalStorage 讀寫工具 (全部包覆 try/catch，防止 Safari 隱私模式或損毀 JSON 報錯) ---
+    function safeStorageGet(key, fallback = null) {
+      try {
+        const val = localStorage.getItem(key);
+        return val !== null ? val : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+
+    function safeStorageGetJSON(key, fallback = null) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return fallback;
+        const parsed = JSON.parse(raw);
+        return parsed !== null && parsed !== undefined ? parsed : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+
+    function safeStorageSet(key, value) {
+      try {
+        localStorage.setItem(key, value);
+      } catch {
+        // Ignore storage quota or private mode errors
+      }
+    }
+
+    function safeStorageRemove(key) {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
+    // --- RULES.md v3.0 (Standalone Option 4A) 常量定義 ---
+    const SECTOR_SHIELD_TICKERS = ['XWHS', 'XWUS', 'XWES'];
+    const ACCELERATOR_TICKERS = ['LQQ3', 'CRUD'];
+    const RETIRED_TICKERS = new Set(['MIDD', 'SAUS', 'IGLN']);
+
+    // --- 預設初始數據（對齊 2026-12-04 最新持倉與 RULES.md v3.0 11 隻活躍標的） ---
+    // Core Portfolio = 95.0% (100% GBP LSE) | Dual-Engine Accelerator Pool = 5.0% Cap (2.5% LQQ3 + 2.5% CRUD)
     const INITIAL_HOLDINGS = [
       {
         ticker: "CSH2",
-        name: "英鎊貨幣市場基金 (Lyxor Overnight)",
+        name: "英鎊貨幣市場基金 (Amundi/Lyxor Overnight)",
         targetPct: 20.0,
-        position: 4717,
-        avgPrice: 4.95,
-        price: 5.047,
-        costBasis: 23349.15,
-        rsi2: 100.0,
-        rsi14: 93.0,
+        position: 5455,
+        avgPrice: 4.9641,
+        price: 5.055,
+        costBasis: 27079.37,
+        rsi2: 97.26,
+        rsi14: 91.64,
         ma4: 5.05,
         ma30: 5.04,
+        ma200: null,
+        dd20Pct: null,
         category: "defensive",
-        note: "核心英鎊現金替代品 / 20% 置業防線"
+        note: "防守彈藥池 20% 基準（同時停泊閒置 5% 加速器資金，空倉時約 ~25%）"
       },
       {
         ticker: "VNRT",
-        name: "北美核心引擎 (Vanguard FTSE NA)",
-        targetPct: 25.0,
-        position: 225,
-        avgPrice: 126.62,
-        price: 133.16,
-        costBasis: 28489.52,
-        rsi2: 37.1,
-        rsi14: 39.0,
-        ma4: 134.00,
-        ma30: 138.60,
+        name: "北美大盤核心 (Vanguard FTSE North America)",
+        targetPct: 20.0,
+        position: 179,
+        avgPrice: 127.067,
+        price: 137.7775,
+        costBasis: 22744.99,
+        rsi2: 29.49,
+        rsi14: 51.03,
+        ma4: 138.71,
+        ma30: 137.39,
+        ma200: null,
+        dd20Pct: null,
         category: "core",
-        note: "美股核心配置 (RSI(2) < 15 買入觸發源)"
-      },
-      {
-        ticker: "MIDD",
-        name: "英國中型股 (iShares FTSE 250)",
-        targetPct: 9.0,
-        position: 525,
-        avgPrice: 20.37,
-        price: 22.09,
-        costBasis: 10696.14,
-        rsi2: 36.2,
-        rsi14: 40.0,
-        ma4: 22.16,
-        ma30: 22.61,
-        category: "core",
-        note: "英國中型股指數"
-      },
-      {
-        ticker: "VERX",
-        name: "歐洲除英國 (Vanguard Dev Europe)",
-        targetPct: 9.0,
-        position: 266,
-        avgPrice: 40.41,
-        price: 40.90,
-        costBasis: 10748.17,
-        rsi2: 37.8,
-        rsi14: 41.0,
-        ma4: 41.00,
-        ma30: 41.70,
-        category: "core",
-        note: "歐洲發達市場"
-      },
-      {
-        ticker: "SJPA",
-        name: "日本全市場 (iShares MSCI Japan)",
-        targetPct: 9.0,
-        position: 191,
-        avgPrice: 53.08,
-        price: 57.10,
-        costBasis: 10138.54,
-        rsi2: 39.4,
-        rsi14: 38.0,
-        ma4: 57.34,
-        ma30: 59.85,
-        category: "core",
-        note: "日本全股票市場"
-      },
-      {
-        ticker: "SAUS",
-        name: "澳洲戰區 (iShares MSCI Australia)",
-        targetPct: 9.0,
-        position: 239,
-        avgPrice: 43.90,
-        price: 45.14,
-        costBasis: 10492.10,
-        rsi2: 35.0,
-        rsi14: 33.0,
-        ma4: 45.17,
-        ma30: 47.20,
-        category: "core",
-        note: "澳洲資源與金融"
+        note: "區域骨幹 • 亦為 LQQ3 趨勢濾網 (≥97% MA200) 與止賺參考源"
       },
       {
         ticker: "EXCS",
         name: "新興市場除中國 (iShares EM ex-China)",
-        targetPct: 9.0,
-        position: 1780,
-        avgPrice: 4.96,
-        price: 5.993,
-        costBasis: 8822.50,
-        rsi2: 38.8,
-        rsi14: 41.0,
-        ma4: 6.10,
-        ma30: 6.40,
+        targetPct: 12.0,
+        position: 2332,
+        avgPrice: 5.3137,
+        price: 6.432,
+        costBasis: 12391.64,
+        rsi2: 33.81,
+        rsi14: 51.26,
+        ma4: 6.53,
+        ma30: 6.33,
+        ma200: null,
+        dd20Pct: null,
         category: "core",
-        note: "新興市場 (扣除中國風險)"
+        note: "區域骨幹 • 新興市場 (扣除中國風險)"
       },
       {
-        ticker: "IGLN",
-        name: "實物黃金避險 (iShares Physical Gold)",
+        ticker: "SJPA",
+        name: "日本全市場 (iShares MSCI Japan)",
+        targetPct: 10.0,
+        position: 205,
+        avgPrice: 53.5389,
+        price: 60.30,
+        costBasis: 10975.48,
+        rsi2: 39.88,
+        rsi14: 54.61,
+        ma4: 60.56,
+        ma30: 59.23,
+        ma200: null,
+        dd20Pct: null,
+        category: "core",
+        note: "區域骨幹 • 日本股票市場 (GBp ÷ 100)"
+      },
+      {
+        ticker: "VERX",
+        name: "歐洲除英國 (Vanguard Dev Europe ex-UK)",
+        targetPct: 10.0,
+        position: 293,
+        avgPrice: 40.52,
+        price: 42.125,
+        costBasis: 11872.37,
+        rsi2: 66.0,
+        rsi14: 54.58,
+        ma4: 42.06,
+        ma30: 41.76,
+        ma200: null,
+        dd20Pct: null,
+        category: "core",
+        note: "區域骨幹 • 歐洲發達市場"
+      },
+      {
+        ticker: "XWHS",
+        name: "環球醫療保健 (Xtrackers World Health Care)",
+        targetPct: 6.0,
+        position: 142,
+        avgPrice: 51.7058,
+        price: 51.7058,
+        costBasis: 7342.23,
+        rsi2: 50.0,
+        rsi14: 50.0,
+        ma4: 51.71,
+        ma30: 51.71,
+        ma200: null,
+        dd20Pct: null,
+        category: "shield",
+        note: "板塊盾牌 • 受三層防接飛刀鎖保護 (10TD冷卻 / 85% MA200 / MA200下限2次)"
+      },
+      {
+        ticker: "XWUS",
+        name: "環球公用事業 (Xtrackers World Utilities)",
+        targetPct: 6.0,
+        position: 200,
+        avgPrice: 36.7234,
+        price: 36.7234,
+        costBasis: 7344.68,
+        rsi2: 50.0,
+        rsi14: 50.0,
+        ma4: 36.72,
+        ma30: 36.72,
+        ma200: null,
+        dd20Pct: null,
+        category: "shield",
+        note: "板塊盾牌 • 受三層防接飛刀鎖保護 (10TD冷卻 / 85% MA200 / MA200下限2次)"
+      },
+      {
+        ticker: "XWES",
+        name: "環球能源板塊 (Xtrackers World Energy)",
+        targetPct: 6.0,
+        position: 131,
+        avgPrice: 57.5651,
+        price: 57.5651,
+        costBasis: 7541.02,
+        rsi2: 50.0,
+        rsi14: 50.0,
+        ma4: 57.57,
+        ma30: 57.57,
+        ma200: null,
+        dd20Pct: null,
+        category: "shield",
+        note: "板塊盾牌 • 受三層防接飛刀鎖保護 (10TD冷卻 / 85% MA200 / MA200下限2次)"
+      },
+      {
+        ticker: "SGLN",
+        name: "實物黃金避險 (iShares Physical Gold GBP)",
         targetPct: 5.0,
-        position: 110,
-        avgPrice: 66.12,
-        price: 69.18,
-        costBasis: 7273.20,
-        rsi2: 29.2,
-        rsi14: 31.0,
-        ma4: 70.20,
-        ma30: 76.80,
+        position: 113,
+        avgPrice: 54.2706,
+        price: 54.2706,
+        costBasis: 6132.58,
+        rsi2: 50.0,
+        rsi14: 50.0,
+        ma4: 54.27,
+        ma30: 54.27,
+        ma200: null,
+        dd20Pct: null,
         category: "hedge",
-        note: "實物黃金保值"
+        note: "實物資產避險 • 取代 IGLN (GBP 結算，GBp ÷ 100)"
       },
       {
         ticker: "LQQ3",
-        name: "3倍納指衛星進攻倉 (WisdomTree 3x)",
+        name: "3倍納指加速器 (WisdomTree 3x NASDAQ 100)",
         targetPct: 0.0,
-        position: 12,
-        avgPrice: 213.18,
-        price: 199.29,
-        costBasis: 2558.12,
-        rsi2: 29.6,
-        rsi14: 33.0,
-        ma4: 212.65,
-        ma30: 269.04,
-        category: "satellite",
-        note: "獨立衛星戰術倉 (已成交第一、二注共12股)"
+        maxCapPct: 2.5,
+        position: 10,
+        avgPrice: 190.9237,
+        price: 223.71,
+        costBasis: 1909.24,
+        rsi2: 27.98,
+        rsi14: 44.83,
+        ma4: 232.83,
+        ma30: 244.42,
+        ma200: null,
+        dd20Pct: null,
+        category: "accelerator",
+        note: "跑道 A (單注上限 2.5% NAV・GBp ÷ 100・獨立於核心再平衡)"
       },
       {
         ticker: "CRUD",
-        name: "原油能源 (已退場)",
+        name: "WTI 原油加速器 (WisdomTree WTI Crude Oil)",
         targetPct: 0.0,
+        maxCapPct: 2.5,
         position: 0,
         avgPrice: 0.0,
-        price: 15.83,
+        price: 12.5441,
         costBasis: 0.0,
-        rsi2: 23.0,
-        rsi14: 34.0,
-        ma4: 16.00,
-        ma30: 17.80,
-        category: "closed",
-        note: "歷史紀錄 (持倉歸零)"
+        rsi2: 13.32,
+        rsi14: 42.86,
+        ma4: 12.92,
+        ma30: 13.25,
+        ma200: null,
+        dd20Pct: null,
+        category: "accelerator",
+        note: "跑道 B (單注上限 2.5% NAV・USD ÷ GBPUSD=X・低相關性商品引擎)"
       }
     ];
 
-    // --- 預設 LQQ3 衛星倉戰術參數（依 RULES.md v2.0） ---
-    const INITIAL_LQQ3_PARAMS = {
-      buyDate: "2026-11-17",
-      targetHoldDays: 15,
-      takeProfitPct: 18.0,
-      hardStopPriceGbp: 162.00, // 16,200 GBp 價格止損底線
-      tranches: [
-        { id: 1, label: "第一注 (底倉)", shares: 6, buyPriceGbp: 219.00, status: "FILLED", note: "21,900 GBp (£1,314) 已成交" },
-        { id: 2, label: "第二注 (加碼)", shares: 6, buyPriceGbp: 207.35, status: "FILLED", note: "20,700 GBp 網格區間已成交 (目標 £1,242，均價 £213.18)" },
-        { id: 3, label: "第三注 (深洗)", shares: 9, buyPriceGbp: 189.00, status: "PENDING", note: "18,900 GBp GTC 掛單待命 (預留 £1,701.00，嚴禁動用 CSH2 補第4注)" }
-      ]
+    // --- 預設板塊盾牌三層風控狀態 (僅限 XWHS, XWUS, XWES) ---
+    const INITIAL_SECTOR_SHIELD = {
+      XWHS: { lastBuyDate: "", belowMa200Buys: 0 },
+      XWUS: { lastBuyDate: "", belowMa200Buys: 0 },
+      XWES: { lastBuyDate: "", belowMa200Buys: 0 }
     };
 
-    // --- 倫敦交易所 (LSE) ETF Yahoo Finance 代號與幣別設定 ---
-    // (IGLN.L 與 CRUD.L 於 LSE 直接以 GBP 報價，無需換算 USD；GBp 標的一律除以 100)
+    // --- 預設雙引擎加速器參數（依 RULES.md v3.0 + 2026-12-01 Legacy Transition 更新） ---
+    const INITIAL_ACCEL_CONFIG = {
+      legacyLqq3Active: true,         // 2026-11-17 舊倉尚餘 10 股，平倉歸零後自動轉為標準 v3.0
+      lqq3EntryDate: "2026-11-17",    // Day 0
+      lqq3Tp1Executed: true,          // 2026-11-30 已執行 TP1 沽出 11 股 @ 22,350 GBp (£2,458.50)
+      lqq3LegacyCostBasisGbp: 2029.0, // 更新後成本 £2,029 (~20,287 GBp)
+      lqq3LegacyUpperTpGbp: 263.73,   // Active OCA 上限止賺 26,373 GBp
+      lqq3LegacyBeStopGbp: 202.87,    // Active OCA 平手觸發 20,287 GBp
+      lqq3LegacyBeLimitGbp: 200.00,   // Active OCA 平手限價 20,000 GBp
+      lqq3CooldownStartDate: "",      // 觸發 -20% 硬止損起計 15 交易日冷卻
+      crudEntryDate: "",              // CRUD 進場日期 (Day 0)
+      crudCooldownStartDate: ""       // 觸發 -15% 硬止損起計 10 交易日冷卻
+    };
+
+    // --- 倫敦交易所 (LSE) 11 隻活躍標的 Yahoo Finance 代號與幣別設定 (v3.0) ---
+    // GBp 報價 (÷100)：CSH2.L, SJPA.L, SGLN.L, LQQ3.L
+    // USD 報價 (÷GBPUSD=X)：CRUD.L
     const LSE_TICKER_META = {
       CSH2: { yahoo: 'CSH2.L', isPence: true, isUsd: false },
       VNRT: { yahoo: 'VNRT.L', isPence: false, isUsd: false },
-      MIDD: { yahoo: 'MIDD.L', isPence: true, isUsd: false },
-      VERX: { yahoo: 'VERX.L', isPence: false, isUsd: false },
-      SJPA: { yahoo: 'SJPA.L', isPence: true, isUsd: false },
-      SAUS: { yahoo: 'SAUS.L', isPence: true, isUsd: false },
       EXCS: { yahoo: 'EXCS.L', isPence: false, isUsd: false },
-      IGLN: { yahoo: 'IGLN.L', isPence: false, isUsd: false },
+      SJPA: { yahoo: 'SJPA.L', isPence: true, isUsd: false },
+      VERX: { yahoo: 'VERX.L', isPence: false, isUsd: false },
+      XWHS: { yahoo: 'XWHS.L', isPence: false, isUsd: false },
+      XWUS: { yahoo: 'XWUS.L', isPence: false, isUsd: false },
+      XWES: { yahoo: 'XWES.L', isPence: false, isUsd: false },
+      SGLN: { yahoo: 'SGLN.L', isPence: true, isUsd: false },
       LQQ3: { yahoo: 'LQQ3.L', isPence: true, isUsd: false },
-      CRUD: { yahoo: 'CRUD.L', isPence: false, isUsd: false }
+      CRUD: { yahoo: 'CRUD.L', isPence: false, isUsd: true }
     };
 
-    // 計算兩個日期之間的交易日數 (扣除星期六、日)
+    // --- v3.0 持倉結構淨化 / 自動遷移 (移除已退場 MIDD/SAUS/IGLN，確保 11 隻標的完整無 NaN) ---
+    function sanitizeHoldingsV3(rawList) {
+      if (!Array.isArray(rawList)) return INITIAL_HOLDINGS;
+      const byTicker = {};
+      rawList.forEach(item => {
+        if (item && item.ticker && !RETIRED_TICKERS.has(item.ticker)) {
+          byTicker[item.ticker] = item;
+        }
+      });
+      return INITIAL_HOLDINGS.map(def => {
+        const saved = byTicker[def.ticker];
+        if (!saved) return { ...def };
+        const pos = Number(saved.position);
+        const avgP = Number(saved.avgPrice);
+        const price = Number(saved.price);
+        const costB = Number(saved.costBasis);
+        const rsi2 = Number(saved.rsi2);
+        const rsi14 = Number(saved.rsi14);
+        const ma4 = Number(saved.ma4);
+        const ma30 = Number(saved.ma30);
+        const ma200 = saved.ma200 !== null && saved.ma200 !== undefined && !isNaN(Number(saved.ma200)) && Number(saved.ma200) > 0
+          ? Number(saved.ma200)
+          : def.ma200;
+        const dd20Pct = saved.dd20Pct !== null && saved.dd20Pct !== undefined && !isNaN(Number(saved.dd20Pct))
+          ? Number(saved.dd20Pct)
+          : def.dd20Pct;
+
+        return {
+          ...def,
+          position: !isNaN(pos) && pos >= 0 ? pos : def.position,
+          avgPrice: !isNaN(avgP) && avgP >= 0 ? avgP : def.avgPrice,
+          price: !isNaN(price) && price > 0 ? price : def.price,
+          costBasis: !isNaN(costB) && costB >= 0 ? costB : def.costBasis,
+          rsi2: !isNaN(rsi2) ? rsi2 : def.rsi2,
+          rsi14: !isNaN(rsi14) ? rsi14 : def.rsi14,
+          ma4: !isNaN(ma4) && ma4 > 0 ? ma4 : def.ma4,
+          ma30: !isNaN(ma30) && ma30 > 0 ? ma30 : def.ma30,
+          ma200,
+          dd20Pct
+        };
+      });
+    }
+
+    // --- UTC-Safe 交易日計算器 (扣除星期六、日，杜絕本地時區差一日 Bug) ---
+    function parseUtcDateMs(dateStr) {
+      if (!dateStr || typeof dateStr !== 'string') return null;
+      const parts = dateStr.trim().split('-').map(Number);
+      if (parts.length !== 3 || parts.some(n => isNaN(n))) return null;
+      const [y, m, d] = parts;
+      if (y < 1970 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+      return Date.UTC(y, m - 1, d);
+    }
+
+    function getTodayUtcDateStr() {
+      const now = new Date();
+      const y = now.getUTCFullYear();
+      const m = String(now.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(now.getUTCDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
     function calcTradingDays(startDateStr, endDateStr) {
-      if (!startDateStr) return 0;
-      const start = new Date(startDateStr);
-      const end = endDateStr ? new Date(endDateStr) : new Date();
-      if (isNaN(start.getTime()) || start > end) return 0;
+      const startMs = parseUtcDateMs(startDateStr);
+      if (startMs === null) return 0;
+      const endMs = endDateStr ? parseUtcDateMs(endDateStr) : parseUtcDateMs(getTodayUtcDateStr());
+      if (endMs === null || startMs >= endMs) return 0;
 
+      const DAY_MS = 86400000;
       let count = 0;
-      let cur = new Date(start);
-      cur.setHours(0, 0, 0, 0);
-      const target = new Date(end);
-      target.setHours(0, 0, 0, 0);
-
-      while (cur < target) {
-        cur.setDate(cur.getDate() + 1);
-        const day = cur.getDay();
+      for (let cur = startMs + DAY_MS; cur <= endMs; cur += DAY_MS) {
+        const day = new Date(cur).getUTCDay();
         if (day !== 0 && day !== 6) {
           count++;
         }
       }
-      return Math.max(0, count);
+      return count;
     }
 
-    // 格式化貨幣
+    // --- 格式化工具 ---
     const fmtGBP = (val) => {
       if (val === undefined || val === null || isNaN(val)) return "£0.00";
       return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(val);
@@ -282,17 +429,23 @@
       return Number(val).toLocaleString('en-GB', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
     };
 
-    // --- 100% 還原 Excel Data_XXX 工作表的 Wilder's 平滑 RSI 與 MA 計算引擎 ---
+    // --- Wilder's 平滑 RSI(2), RSI(14) 與 MA4, MA30, MA200, DD20 引擎 (與 sync_portfolio.py 100% 一致) ---
     function computeExcelIndicators(closes) {
       if (!closes || closes.length < 16) return null;
 
-      // 1. MA4 與 MA30
       const last4 = closes.slice(-4);
       const ma4 = last4.reduce((a, b) => a + b, 0) / last4.length;
       const last30 = closes.slice(-30);
       const ma30 = last30.reduce((a, b) => a + b, 0) / last30.length;
+      const ma200 = closes.length >= 200
+        ? closes.slice(-200).reduce((a, b) => a + b, 0) / 200
+        : null;
 
-      // 2. 計算單日漲跌 Gain / Loss
+      const last20 = closes.slice(-20);
+      const rolling20Max = Math.max(...last20);
+      const latestClose = closes[closes.length - 1];
+      const dd20Pct = rolling20Max > 0 ? ((latestClose / rolling20Max) - 1) * 100 : 0;
+
       const gains = [];
       const losses = [];
       for (let i = 1; i < closes.length; i++) {
@@ -301,38 +454,76 @@
         losses.push(diff < 0 ? Math.abs(diff) : 0);
       }
 
-      // 3. Wilder 平滑 RSI(2)
+      // Wilder RSI(2)
       let avgGain2 = (gains[0] + gains[1]) / 2;
       let avgLoss2 = (losses[0] + losses[1]) / 2;
       for (let i = 2; i < gains.length; i++) {
         avgGain2 = (avgGain2 * 1 + gains[i]) / 2;
         avgLoss2 = (avgLoss2 * 1 + losses[i]) / 2;
       }
-      const rsi2 = avgLoss2 === 0 ? 100 : 100 - (100 / (1 + (avgGain2 / avgLoss2)));
+      const rsi2 = avgLoss2 === 0
+        ? (avgGain2 === 0 ? 50 : 100)
+        : 100 - (100 / (1 + (avgGain2 / avgLoss2)));
 
-      // 4. Wilder 平滑 RSI(14)
+      // Wilder RSI(14)
       let avgGain14 = gains.slice(0, 14).reduce((a, b) => a + b, 0) / 14;
       let avgLoss14 = losses.slice(0, 14).reduce((a, b) => a + b, 0) / 14;
       for (let i = 14; i < gains.length; i++) {
         avgGain14 = (avgGain14 * 13 + gains[i]) / 14;
         avgLoss14 = (avgLoss14 * 13 + losses[i]) / 14;
       }
-      const rsi14 = avgLoss14 === 0 ? 100 : 100 - (100 / (1 + (avgGain14 / avgLoss14)));
+      const rsi14 = avgLoss14 === 0
+        ? (avgGain14 === 0 ? 50 : 100)
+        : 100 - (100 / (1 + (avgGain14 / avgLoss14)));
 
       return {
-        latestRawClose: closes[closes.length - 1],
+        latestRawClose: latestClose,
         rsi2: Number(rsi2.toFixed(2)),
         rsi14: Number(rsi14.toFixed(2)),
-        ma4: Number(ma4.toFixed(3)),
-        ma30: Number(ma30.toFixed(3))
+        ma4: Number(ma4.toFixed(4)),
+        ma30: Number(ma30.toFixed(4)),
+        ma200: ma200 !== null ? Number(ma200.toFixed(4)) : null,
+        dd20Pct: Number(dd20Pct.toFixed(2))
       };
     }
 
-    // --- 透過多節點 CORS Proxy 抓取 Yahoo Finance 歷史日線與即時收市價 ---
+    // --- Zero Look-Ahead: 嚴格萃取已完成之官方日線收市價 (絕不以盤中價覆蓋 T-1 收市價) ---
+    function extractCompletedDailyCloses(result, nowTs = Math.floor(Date.now() / 1000)) {
+      if (!result) return [];
+      const meta = result.meta || {};
+      const gmtoffset = typeof meta.gmtoffset === 'number' ? meta.gmtoffset : 0;
+      const regular = meta.currentTradingPeriod?.regular || {};
+      const regStart = typeof regular.start === 'number' ? regular.start : null;
+      const regEnd = typeof regular.end === 'number' ? regular.end : null;
+
+      const timestamps = result.timestamp || [];
+      const rawCloses = result.indicators?.quote?.[0]?.close || [];
+
+      if (!timestamps.length) {
+        return rawCloses.filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0);
+      }
+
+      const isSessionUnclosed = regStart !== null && regEnd !== null && nowTs < regEnd;
+      const dailyByDay = new Map();
+
+      const len = Math.min(timestamps.length, rawCloses.length);
+      for (let i = 0; i < len; i++) {
+        const ts = timestamps[i];
+        const c = rawCloses[i];
+        if (typeof ts !== 'number' || typeof c !== 'number' || !Number.isFinite(c) || c <= 0) continue;
+        if (isSessionUnclosed && ts >= regStart) continue;
+        const dayKey = Math.floor((ts + gmtoffset) / 86400);
+        dailyByDay.set(dayKey, c);
+      }
+
+      return Array.from(dailyByDay.values());
+    }
+
+    // --- 透過多節點 CORS Proxy 抓取 Yahoo Finance 2 年日線 (≥250 交易日計算 MA200 與 DD20) ---
     async function fetchYahooChartWithFallback(symbol) {
       const urls = [
-        `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=3mo&interval=1d`,
-        `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=3mo&interval=1d`
+        `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=2y&interval=1d`,
+        `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=2y&interval=1d`
       ];
       const proxies = [
         (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
@@ -345,7 +536,7 @@
         for (const buildProxyUrl of proxies) {
           try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 6500);
+            const timeoutId = setTimeout(() => controller.abort(), 7500);
             const res = await fetch(buildProxyUrl(targetUrl), {
               cache: 'no-store',
               signal: controller.signal
@@ -356,12 +547,7 @@
             const result = json?.chart?.result?.[0];
             if (!result) throw new Error('無效報價結構');
 
-            const rawCloses = result.indicators?.quote?.[0]?.close || [];
-            const cleanCloses = rawCloses.filter((v) => typeof v === 'number' && !isNaN(v));
-            const metaPrice = result.meta?.regularMarketPrice;
-            if (typeof metaPrice === 'number' && !isNaN(metaPrice) && cleanCloses.length > 0) {
-              cleanCloses[cleanCloses.length - 1] = metaPrice;
-            }
+            const cleanCloses = extractCompletedDailyCloses(result);
             if (cleanCloses.length >= 16) {
               return {
                 closes: cleanCloses,
@@ -380,6 +566,26 @@
     function formatLocalTimestamp(date = new Date()) {
       const pad = (n) => String(n).padStart(2, '0');
       return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    }
+
+    function cleanRetiredFromOverrides(ov) {
+      if (!ov || typeof ov !== 'object') return null;
+      const stripMap = (m) => {
+        if (!m || typeof m !== 'object') return {};
+        const next = {};
+        Object.entries(m).forEach(([k, v]) => {
+          if (!RETIRED_TICKERS.has(k)) next[k] = v;
+        });
+        return next;
+      };
+      const cleaned = {
+        ...ov,
+        positions: stripMap(ov.positions),
+        prices: stripMap(ov.prices),
+        avgPrices: stripMap(ov.avgPrices),
+        costBases: stripMap(ov.costBases)
+      };
+      return hasActiveOverrides(cleaned) ? cleaned : null;
     }
 
     function hasActiveOverrides(ov) {
@@ -413,63 +619,59 @@
     // --- 主 React 元件 ---
     function PortfolioDashboard() {
       const [holdings, setHoldings] = useState(() => {
-        const saved = localStorage.getItem('IBUK_QUANT_HOLDINGS_V2');
-        return saved ? JSON.parse(saved) : INITIAL_HOLDINGS;
+        const saved = safeStorageGetJSON('IBUK_QUANT_HOLDINGS_V3', null);
+        return saved ? sanitizeHoldingsV3(saved) : INITIAL_HOLDINGS;
       });
 
       const [freeCash, setFreeCash] = useState(() => {
-        const saved = localStorage.getItem('IBUK_FREE_CASH_V2');
-        return saved ? parseFloat(saved) : 1767.88;
-      });
-
-      const [lqq3Config, setLqq3Config] = useState(() => {
-        const saved = localStorage.getItem('IBUK_LQQ3_CONFIG_V2');
-        if (!saved) return INITIAL_LQQ3_PARAMS;
-        try {
-          const parsed = JSON.parse(saved);
-          // 遷移舊版 v1 設定：補上 16,200 GBp (£162.00) 價格止損並將舊預設 45 日更新為 15 日
-          if (parsed.hardStopPriceGbp === undefined) {
-            parsed.hardStopPriceGbp = INITIAL_LQQ3_PARAMS.hardStopPriceGbp;
-            if (parsed.targetHoldDays === 45) {
-              parsed.targetHoldDays = INITIAL_LQQ3_PARAMS.targetHoldDays;
-            }
-          }
-          return { ...INITIAL_LQQ3_PARAMS, ...parsed };
-        } catch {
-          return INITIAL_LQQ3_PARAMS;
+        const saved = safeStorageGet('IBUK_FREE_CASH_V3', null);
+        if (saved !== null) {
+          const parsed = parseFloat(saved);
+          if (!isNaN(parsed) && parsed >= 0) return parsed;
         }
+        return 58.10;
       });
 
-      const [rebalanceThreshold, setRebalanceThreshold] = useState(() => {
-        const saved = localStorage.getItem('IBUK_REBALANCE_THRESHOLD_V2');
-        const parsed = saved !== null ? Number(saved) : 300;
-        return !isNaN(parsed) && parsed >= 0 ? parsed : 300;
+      const [sectorShieldState, setSectorShieldState] = useState(() => {
+        const saved = safeStorageGetJSON('IBUK_SECTOR_SHIELD_V3', null);
+        if (!saved || typeof saved !== 'object') return INITIAL_SECTOR_SHIELD;
+        const merged = {};
+        SECTOR_SHIELD_TICKERS.forEach(t => {
+          const item = saved[t] || {};
+          merged[t] = {
+            lastBuyDate: typeof item.lastBuyDate === 'string' ? item.lastBuyDate : '',
+            belowMa200Buys: Math.max(0, parseInt(item.belowMa200Buys, 10) || 0)
+          };
+        });
+        return merged;
+      });
+
+      const [accelConfig, setAccelConfig] = useState(() => {
+        const saved = safeStorageGetJSON('IBUK_ACCEL_CONFIG_V3', null);
+        if (!saved || typeof saved !== 'object') return INITIAL_ACCEL_CONFIG;
+        return { ...INITIAL_ACCEL_CONFIG, ...saved };
       });
 
       const [manualOverrides, setManualOverrides] = useState(() => {
-        try {
-          const saved = localStorage.getItem('IBUK_MANUAL_OVERRIDES_V1');
-          const parsed = saved ? JSON.parse(saved) : null;
-          return hasActiveOverrides(parsed) ? parsed : null;
-        } catch {
-          return null;
-        }
+        const saved = safeStorageGetJSON('IBUK_MANUAL_OVERRIDES_V1', null);
+        return cleanRetiredFromOverrides(saved);
       });
 
       const [latestCloudData, setLatestCloudData] = useState(null);
       const [pendingCloudOverwrite, setPendingCloudOverwrite] = useState(null);
 
-      const [activeTab, setActiveTab] = useState('summary'); // 'summary' | 'lqq3' | 'import' | 'settings'
+      const [activeTab, setActiveTab] = useState('summary'); // 'summary' | 'accelerator' | 'import'
       const [importText, setImportText] = useState('');
       const [importMsg, setImportMsg] = useState({ type: '', text: '' });
       const [lastUpdated, setLastUpdated] = useState(new Date().toLocaleTimeString('zh-HK'));
       const [editingTicker, setEditingTicker] = useState(null);
+      const [priceGuardMsg, setPriceGuardMsg] = useState('');
       const [isFetchingApi, setIsFetchingApi] = useState(false);
       const [fallbackNotes, setFallbackNotes] = useState([]);
       const [apiStatus, setApiStatus] = useState({
         type: 'idle',
-        message: '已啟用 GitHub 全自動雲端同步引擎，打開網頁即自動讀取最新 IBUK 與 Yahoo Finance 倫敦 LSE 數據！',
-        gbpUsdRate: 1.318
+        message: '已啟用 v3.0 雲端同步引擎（11 隻活躍 LSE 標的・2 年日線 MA200/DD20・嚴格零前瞻收市價）。',
+        gbpUsdRate: 1.2991
       });
 
       // 套用雲端 data.json（可選擇性保留手動覆寫欄位）
@@ -489,7 +691,7 @@
           let nextPosition = (p && p.position !== undefined) ? p.position : h.position;
           let nextAvgPrice = (p && p.avgPrice > 0) ? p.avgPrice : h.avgPrice;
           let nextCostBasis = (p && p.costBasis > 0) ? p.costBasis : h.costBasis;
-          let nextPrice = (m && m.priceGbp) ? m.priceGbp : h.price;
+          let nextPrice = (m && m.priceGbp > 0) ? m.priceGbp : (h.price > 0 ? h.price : (nextAvgPrice > 0 ? nextAvgPrice : 1));
 
           if (ov) {
             if (ov.positions && ov.positions[h.ticker] !== undefined) {
@@ -504,10 +706,17 @@
             if (ov.costBases && ov.costBases[h.ticker] !== undefined) {
               nextCostBasis = ov.costBases[h.ticker];
             }
-            if (ov.prices && ov.prices[h.ticker] !== undefined) {
+            if (ov.prices && ov.prices[h.ticker] !== undefined && ov.prices[h.ticker] > 0) {
               nextPrice = ov.prices[h.ticker];
             }
           }
+
+          const nextMa200 = (m && m.ma200 !== undefined && m.ma200 !== null && m.ma200 > 0)
+            ? m.ma200
+            : h.ma200;
+          const nextDd20Pct = (m && m.dd20Pct !== undefined && m.dd20Pct !== null)
+            ? m.dd20Pct
+            : (m && m.dd20 !== undefined && m.dd20 !== null ? Number((m.dd20 * 100).toFixed(2)) : h.dd20Pct);
 
           return {
             ...h,
@@ -517,22 +726,24 @@
             price: nextPrice,
             rsi2: (m && m.rsi2 !== undefined) ? m.rsi2 : h.rsi2,
             rsi14: (m && m.rsi14 !== undefined) ? m.rsi14 : h.rsi14,
-            ma4: (m && m.ma4 !== undefined) ? m.ma4 : h.ma4,
-            ma30: (m && m.ma30 !== undefined) ? m.ma30 : h.ma30
+            ma4: (m && m.ma4 !== undefined && m.ma4 > 0) ? m.ma4 : h.ma4,
+            ma30: (m && m.ma30 !== undefined && m.ma30 > 0) ? m.ma30 : h.ma30,
+            ma200: nextMa200,
+            dd20Pct: nextDd20Pct
           };
         }));
 
         if (ov && ov.freeCash !== undefined && ov.freeCash !== null) {
           setFreeCash(ov.freeCash);
-        } else if (cloud.freeCash !== null && cloud.freeCash !== undefined) {
-          setFreeCash(cloud.freeCash);
+        } else if (cloud.freeCash !== null && cloud.freeCash !== undefined && !isNaN(Number(cloud.freeCash))) {
+          setFreeCash(Math.max(0, Number(cloud.freeCash)));
         }
 
         if (cloud.updatedAt) {
           setLastUpdated(cloud.updatedAt);
         }
 
-        // 整理防洗白 / 成本價沿用提示
+        // 整理防洗白 / 成本價沿用 / v3.0 數據待同步提示
         const notices = [];
         if (cloud.ibkrSyncStatus === 'CACHED_FALLBACK' || cloud.ibkrError) {
           const oldPosTime = cloud.ibkrPositionsUpdatedAt || '上一次成功同步';
@@ -550,15 +761,24 @@
             `最新數據已於 ${cloud.updatedAt} 更新，但 IBKR 回傳以下標的成本價為 0，已保留瀏覽器原有成本價：${zeroCostTickers.join(', ')}`
           );
         }
+        const missingV3Market = Object.keys(LSE_TICKER_META).filter(t => {
+          const md = cloud.marketData[t];
+          return !md || md.ma200 === undefined || md.dd20Pct === undefined;
+        });
+        if (missingV3Market.length > 0) {
+          notices.push(
+            `目前雲端 data.json 尚未包含部分 v3.0 標的或 MA200/DD20（${missingV3Market.join(', ')}），待下一次 GitHub Actions 同步或按右上角「抓 Yahoo LSE 行情」即可補齊。`
+          );
+        }
         setFallbackNotes(notices);
 
         const ibkrNote = cloud.ibkrError
           ? `Yahoo LSE 股價與 RSI/MA 已更新 (${cloud.updatedAt})，但 IBKR 持倉暫用舊快照`
-          : `已自動載入雲端最新快照 (${cloud.updatedAt}) • IBUK 持倉 + Yahoo Finance 倫敦 LSE 股價及 Wilder RSI/MA`;
+          : `已自動載入雲端最新快照 (${cloud.updatedAt}) • IBUK 持倉 + Yahoo Finance 倫敦 LSE 數據`;
         setApiStatus({
           type: 'success',
           message: ibkrNote,
-          gbpUsdRate: cloud.gbpUsdRate || 1.318
+          gbpUsdRate: cloud.gbpUsdRate || 1.2991
         });
       };
 
@@ -573,17 +793,9 @@
             if (!cloud || !cloud.marketData) return;
             setLatestCloudData(cloud);
 
-            let savedOverrides = null;
-            try {
-              const raw = localStorage.getItem('IBUK_MANUAL_OVERRIDES_V1');
-              savedOverrides = raw ? JSON.parse(raw) : null;
-            } catch {
-              savedOverrides = null;
-            }
-
+            const savedOverrides = cleanRetiredFromOverrides(safeStorageGetJSON('IBUK_MANUAL_OVERRIDES_V1', null));
             if (hasActiveOverrides(savedOverrides)) {
               const isNewerCloud = Boolean(cloud.updatedAt && cloud.updatedAt !== savedOverrides.baseCloudUpdatedAt);
-              // 先安全保留用戶手動更改（其餘未改動的 RSI/MA 與標的照常更新）
               applyCloudData(cloud, savedOverrides);
               if (isNewerCloud) {
                 setPendingCloudOverwrite(cloud);
@@ -593,38 +805,73 @@
             }
           })
           .catch(() => {
-            // 若在本地單獨開啟尚未連接 GitHub data.json，則靜默沿用本地儲存數據
+            // 本地單獨開啟尚未連接 data.json 時靜默沿用本地數據
           });
       }, []);
 
+      // 持久化各狀態至 LocalStorage (全部經 safeStorage 工具包覆 try/catch)
       useEffect(() => {
-        localStorage.setItem('IBUK_QUANT_HOLDINGS_V2', JSON.stringify(holdings));
+        safeStorageSet('IBUK_QUANT_HOLDINGS_V3', JSON.stringify(holdings));
       }, [holdings]);
 
       useEffect(() => {
-        localStorage.setItem('IBUK_FREE_CASH_V2', freeCash.toString());
+        safeStorageSet('IBUK_FREE_CASH_V3', String(freeCash));
       }, [freeCash]);
 
       useEffect(() => {
-        localStorage.setItem('IBUK_LQQ3_CONFIG_V2', JSON.stringify(lqq3Config));
-      }, [lqq3Config]);
+        safeStorageSet('IBUK_SECTOR_SHIELD_V3', JSON.stringify(sectorShieldState));
+      }, [sectorShieldState]);
 
       useEffect(() => {
-        localStorage.setItem('IBUK_REBALANCE_THRESHOLD_V2', String(rebalanceThreshold));
-      }, [rebalanceThreshold]);
+        safeStorageSet('IBUK_ACCEL_CONFIG_V3', JSON.stringify(accelConfig));
+      }, [accelConfig]);
 
       useEffect(() => {
         if (hasActiveOverrides(manualOverrides)) {
-          localStorage.setItem('IBUK_MANUAL_OVERRIDES_V1', JSON.stringify(manualOverrides));
+          safeStorageSet('IBUK_MANUAL_OVERRIDES_V1', JSON.stringify(manualOverrides));
         } else {
-          localStorage.removeItem('IBUK_MANUAL_OVERRIDES_V1');
+          safeStorageRemove('IBUK_MANUAL_OVERRIDES_V1');
         }
       }, [manualOverrides]);
+
+      // --- Sector Shield Layer 3 自動重置：當 T-1 Close >= MA200 時自動將 belowMa200Buys 歸零 ---
+      useEffect(() => {
+        const tickersToReset = [];
+        SECTOR_SHIELD_TICKERS.forEach(t => {
+          const item = holdings.find(h => h.ticker === t);
+          const st = sectorShieldState[t];
+          if (item && item.ma200 !== null && item.ma200 > 0 && item.price >= item.ma200 && st && st.belowMa200Buys > 0) {
+            tickersToReset.push(t);
+          }
+        });
+        if (tickersToReset.length > 0) {
+          setSectorShieldState(prev => {
+            const next = { ...prev };
+            tickersToReset.forEach(t => {
+              next[t] = { ...(next[t] || {}), belowMa200Buys: 0 };
+            });
+            return next;
+          });
+        }
+      }, [holdings, sectorShieldState]);
+
+      // --- LQQ3 平倉自動清理：無論舊倉過渡模式或標準 v3.0，平倉至 0 股時自動歸零 legacyLqq3Active 與 lqq3Tp1Executed ---
+      useEffect(() => {
+        const lqq3 = holdings.find(h => h.ticker === 'LQQ3');
+        if (lqq3 && lqq3.position <= 0 && (accelConfig.legacyLqq3Active || accelConfig.lqq3Tp1Executed)) {
+          setAccelConfig(prev => ({
+            ...prev,
+            legacyLqq3Active: false,
+            lqq3Tp1Executed: false
+          }));
+        }
+      }, [holdings, accelConfig.legacyLqq3Active, accelConfig.lqq3Tp1Executed]);
 
       // 1. 各持倉市值與盈虧
       const calculatedHoldings = useMemo(() => {
         return holdings.map(h => {
-          const mktVal = h.position * h.price;
+          const safePrice = h.price > 0 ? h.price : 0;
+          const mktVal = h.position * safePrice;
           const costVal = h.costBasis > 0 ? h.costBasis : (h.position * h.avgPrice);
           const pnl = mktVal - costVal;
           const pnlPct = costVal > 0 ? (pnl / costVal) * 100 : 0;
@@ -632,125 +879,638 @@
         });
       }, [holdings]);
 
-      // 2. 總持倉市值
+      // 2. 總持倉市值 & 統一分母 Total NAV (= 100.0%)
       const totalPositionsVal = useMemo(() => {
         return calculatedHoldings.reduce((sum, item) => sum + item.mktVal, 0);
       }, [calculatedHoldings]);
 
-      // 3. 總組合資產總值 Total NAV
       const totalNAV = useMemo(() => {
         return totalPositionsVal + freeCash;
       }, [totalPositionsVal, freeCash]);
 
-      // 4. LQQ3 預留子彈計算
-      const lqq3ReservedCash = useMemo(() => {
-        return lqq3Config.tranches
-          .filter(t => t.status === 'PENDING')
-          .reduce((sum, t) => sum + (t.shares * t.buyPriceGbp), 0);
-      }, [lqq3Config]);
-
-      // 5. 真實 CSH2 防守佔比
-      const csh2Item = calculatedHoldings.find(h => h.ticker === 'CSH2');
+      // 3. CSH2 統一防守佔比 (嚴格以 Total NAV 為分母，永久退役 True CSH2 %)
+      const csh2Item = useMemo(() => calculatedHoldings.find(h => h.ticker === 'CSH2'), [calculatedHoldings]);
       const csh2Value = csh2Item ? csh2Item.mktVal : 0;
-      const trueCsh2Denominator = Math.max(1, totalNAV - lqq3ReservedCash);
-      const trueCsh2Pct = (csh2Value / trueCsh2Denominator) * 100;
-      const isCsh2Safe = trueCsh2Pct >= 20.0;
+      const csh2Pct = totalNAV > 0 ? (csh2Value / totalNAV) * 100 : 0;
 
-      // 6. 總流動性儲備
+      // 4. 總流動性儲備 & 總未實現盈虧
       const totalLiquidity = csh2Value + freeCash;
       const totalLiquidityPct = totalNAV > 0 ? (totalLiquidity / totalNAV) * 100 : 0;
 
-      // 7. 未實現總盈虧
       const totalCostBasis = useMemo(() => {
         return calculatedHoldings.reduce((sum, item) => sum + item.costVal, 0);
       }, [calculatedHoldings]);
       const totalUnrealizedPnL = totalPositionsVal - totalCostBasis;
       const totalPnLPct = totalCostBasis > 0 ? (totalUnrealizedPnL / totalCostBasis) * 100 : 0;
 
-      // 8. 主矩陣表格數據增強
-      const summaryTableData = useMemo(() => {
-        return calculatedHoldings.map(item => {
+      // 5. v3.0 完整量化引擎：嚴格執行每日資金優先序 (1) 止賺/離場 -> (2) 核心買入 -> (3) 加速器進場
+      const quantEngine = useMemo(() => {
+        const byTicker = {};
+        calculatedHoldings.forEach(item => { byTicker[item.ticker] = item; });
+
+        const vnrtItem = byTicker['VNRT'];
+        const lqq3Item = byTicker['LQQ3'];
+        const crudItem = byTicker['CRUD'];
+
+        const legacyOpen = Boolean(accelConfig.legacyLqq3Active && lqq3Item && lqq3Item.position > 0);
+        const lqq3DaysHeld = (lqq3Item && lqq3Item.position > 0) ? calcTradingDays(accelConfig.lqq3EntryDate) : 0;
+        const crudDaysHeld = (crudItem && crudItem.position > 0) ? calcTradingDays(accelConfig.crudEntryDate) : 0;
+
+        const lqq3CooldownElapsed = accelConfig.lqq3CooldownStartDate ? calcTradingDays(accelConfig.lqq3CooldownStartDate) : 999;
+        const lqq3CooldownRem = accelConfig.lqq3CooldownStartDate ? Math.max(0, 15 - lqq3CooldownElapsed) : 0;
+        const crudCooldownElapsed = accelConfig.crudCooldownStartDate ? calcTradingDays(accelConfig.crudCooldownStartDate) : 999;
+        const crudCooldownRem = accelConfig.crudCooldownStartDate ? Math.max(0, 10 - crudCooldownElapsed) : 0;
+
+        // --- STEP (1): 計算當日 Core Take-Profit 與 Accelerator Exits 回補 CSH2 金額 ---
+        const coreTakeProfitMap = {};
+        let step1CoreExitProceeds = 0;
+
+        calculatedHoldings.forEach(item => {
+          if (item.ticker === 'CSH2' || ACCELERATOR_TICKERS.includes(item.ticker)) return;
           const currentWeight = totalNAV > 0 ? (item.mktVal / totalNAV) * 100 : 0;
+          const overweightPct = currentWeight - item.targetPct;
           const targetValue = totalNAV * (item.targetPct / 100);
           const difference = item.mktVal - targetValue;
 
+          const isMomentumTP = overweightPct >= 1.0 && item.rsi2 > 85 && difference >= 200;
+          const isHardDriftTrim = overweightPct >= 2.0 && difference >= 200;
+          if (isMomentumTP || isHardDriftTrim) {
+            const estShares = item.price > 0 ? Math.max(1, Math.round(difference / item.price)) : 0;
+            const estProceeds = estShares * item.price;
+            step1CoreExitProceeds += estProceeds;
+            coreTakeProfitMap[item.ticker] = {
+              isMomentumTP,
+              isHardDriftTrim,
+              estShares,
+              estProceeds,
+              overweightPct
+            };
+          }
+        });
+
+        // 檢查 Accelerator 現有持倉是否觸發離場 / 止賺 (同樣屬於 Step 1 回補 CSH2)
+        let step1AccelExitProceeds = 0;
+        const accelExitSignals = {};
+
+        // LQQ3 持倉監控
+        if (lqq3Item && lqq3Item.position > 0) {
+          if (legacyOpen) {
+            const beStop = accelConfig.lqq3LegacyBeStopGbp || 202.87;
+            const upperTp = accelConfig.lqq3LegacyUpperTpGbp || 263.73;
+            if (lqq3Item.price <= beStop) {
+              step1AccelExitProceeds += lqq3Item.mktVal;
+              accelExitSignals.LQQ3 = {
+                code: 'LEGACY_BE_STOP',
+                label: `🚨 觸發OCA平手止損 (≤£${fmtNum(beStop, 2)}) → 全清回CSH2`,
+                color: 'bg-rose-600 text-white font-bold animate-pulse',
+                exitProceeds: lqq3Item.mktVal
+              };
+            } else if (lqq3Item.price >= upperTp) {
+              step1AccelExitProceeds += lqq3Item.mktVal;
+              accelExitSignals.LQQ3 = {
+                code: 'LEGACY_UPPER_TP',
+                label: `🎯 觸發OCA上限止賺 (≥£${fmtNum(upperTp, 2)}) → 全清回CSH2`,
+                color: 'bg-emerald-600 text-white font-bold animate-pulse',
+                exitProceeds: lqq3Item.mktVal
+              };
+            } else if (lqq3DaysHeld >= 30) {
+              step1AccelExitProceeds += lqq3Item.mktVal;
+              accelExitSignals.LQQ3 = {
+                code: 'TIME_STOP',
+                label: `⏰ 30日硬時間止損 (${lqq3DaysHeld}/30TD) → 無條件全清回CSH2`,
+                color: 'bg-amber-600 text-white font-bold animate-pulse',
+                exitProceeds: lqq3Item.mktVal
+              };
+            } else if (lqq3DaysHeld >= 15) {
+              accelExitSignals.LQQ3 = {
+                code: 'LEGACY_HEALTH_CHECK',
+                label: `🟠 過渡倉Day15健檢 (${lqq3DaysHeld}/30TD・OCA保護中)`,
+                color: 'bg-amber-500/20 text-amber-200 border border-amber-500/50 font-semibold',
+                exitProceeds: 0
+              };
+            } else {
+              accelExitSignals.LQQ3 = {
+                code: 'LEGACY_HOLD',
+                label: `🔄 過渡倉OCA保護中 (${lqq3DaysHeld}/30TD・餘${fmtNum(lqq3Item.position, 0)}股)`,
+                color: 'bg-indigo-900/80 text-indigo-200 border border-indigo-500/50',
+                exitProceeds: 0
+              };
+            }
+          } else {
+            // 標準 v3.0 Runway A (LQQ3) 持倉出場規則
+            const isBeHitAfterTp1 = Boolean(accelConfig.lqq3Tp1Executed && lqq3Item.avgPrice > 0 && lqq3Item.price <= lqq3Item.avgPrice);
+            const isHardPriceSL = lqq3Item.pnlPct <= -20.0;
+            const isTimeSL = lqq3DaysHeld >= 30;
+            const isVnrtOverboughtTP = Boolean(vnrtItem && vnrtItem.rsi2 > 85 && lqq3Item.pnlPct >= 5.0);
+            const isReturnTP = lqq3Item.pnlPct >= 18.0;
+
+            if (isHardPriceSL) {
+              step1AccelExitProceeds += lqq3Item.mktVal;
+              accelExitSignals.LQQ3 = {
+                code: 'HARD_SL',
+                label: `🚨 觸發硬止損 (≤-20%) → 全清回CSH2 + 15TD冷卻`,
+                color: 'bg-rose-600 text-white font-bold animate-pulse',
+                exitProceeds: lqq3Item.mktVal
+              };
+            } else if (isBeHitAfterTp1) {
+              step1AccelExitProceeds += lqq3Item.mktVal;
+              accelExitSignals.LQQ3 = {
+                code: 'BE_STOP',
+                label: `🚨 觸發平手止損 (≤均價) → 剩餘50%全清回CSH2`,
+                color: 'bg-rose-600 text-white font-bold animate-pulse',
+                exitProceeds: lqq3Item.mktVal
+              };
+            } else if (isTimeSL) {
+              step1AccelExitProceeds += lqq3Item.mktVal;
+              accelExitSignals.LQQ3 = {
+                code: 'TIME_STOP',
+                label: `⏰ 30日硬時間止損 (${lqq3DaysHeld}/30TD) → 無條件全清回CSH2`,
+                color: 'bg-amber-600 text-white font-bold animate-pulse',
+                exitProceeds: lqq3Item.mktVal
+              };
+            } else if ((isReturnTP || isVnrtOverboughtTP) && !accelConfig.lqq3Tp1Executed) {
+              const halfVal = lqq3Item.mktVal * 0.5;
+              step1AccelExitProceeds += halfVal;
+              const reason = isReturnTP ? `+${fmtNum(lqq3Item.pnlPct, 1)}%` : `VNRT RSI>85 & +${fmtNum(lqq3Item.pnlPct, 1)}%`;
+              accelExitSignals.LQQ3 = {
+                code: 'TAKE_PROFIT',
+                label: `🎯 觸發止賺 (${reason}) → 沽50%回CSH2 + 移平手止損`,
+                color: 'bg-emerald-600 text-white font-bold animate-pulse',
+                exitProceeds: halfVal
+              };
+            } else if (lqq3DaysHeld >= 15) {
+              accelExitSignals.LQQ3 = {
+                code: 'HEALTH_CHECK',
+                label: `🟠 Day15健檢提示 (${lqq3DaysHeld}/30TD${accelConfig.lqq3Tp1Executed ? '・已沽半倉' : ''})`,
+                color: 'bg-amber-500/20 text-amber-200 border border-amber-500/50 font-semibold',
+                exitProceeds: 0
+              };
+            } else {
+              accelExitSignals.LQQ3 = {
+                code: 'HOLD_ACCEL',
+                label: `🚀 跑道A持倉 (${lqq3DaysHeld}/30TD${accelConfig.lqq3Tp1Executed ? '・平手保護' : ''})`,
+                color: 'bg-indigo-900/80 text-indigo-200 border border-indigo-500/50',
+                exitProceeds: 0
+              };
+            }
+          }
+        }
+
+        // CRUD 持倉監控 (標準 v3.0 Runway B)
+        if (crudItem && crudItem.position > 0) {
+          const isHardPriceSL = crudItem.pnlPct <= -15.0;
+          const isTimeSL = crudDaysHeld >= 30;
+          const isRsiTP = crudItem.rsi2 > 85 && crudItem.pnlPct >= 3.0;
+          const isReturnTP = crudItem.pnlPct >= 10.0;
+
+          if (isHardPriceSL) {
+            step1AccelExitProceeds += crudItem.mktVal;
+            accelExitSignals.CRUD = {
+              code: 'HARD_SL',
+              label: `🚨 觸發硬止損 (≤-15%) → 全清回CSH2 + 10TD冷卻`,
+              color: 'bg-rose-600 text-white font-bold animate-pulse',
+              exitProceeds: crudItem.mktVal
+            };
+          } else if (isTimeSL) {
+            step1AccelExitProceeds += crudItem.mktVal;
+            accelExitSignals.CRUD = {
+              code: 'TIME_STOP',
+              label: `⏰ 30日硬時間止損 (${crudDaysHeld}/30TD) → 無條件全清回CSH2`,
+              color: 'bg-amber-600 text-white font-bold animate-pulse',
+              exitProceeds: crudItem.mktVal
+            };
+          } else if (isReturnTP || isRsiTP) {
+            step1AccelExitProceeds += crudItem.mktVal;
+            const reason = isReturnTP ? `+${fmtNum(crudItem.pnlPct, 1)}%` : `CRUD RSI>85 & +${fmtNum(crudItem.pnlPct, 1)}%`;
+            accelExitSignals.CRUD = {
+              code: 'TAKE_PROFIT',
+              label: `🎯 觸發止賺 (${reason}) → 100%全清回CSH2`,
+              color: 'bg-emerald-600 text-white font-bold animate-pulse',
+              exitProceeds: crudItem.mktVal
+            };
+          } else {
+            accelExitSignals.CRUD = {
+              code: 'HOLD_ACCEL',
+              label: `🛢️ 跑道B持倉 (${crudDaysHeld}/30TD)`,
+              color: 'bg-amber-950/70 text-amber-200 border border-amber-500/40',
+              exitProceeds: 0
+            };
+          }
+        }
+
+        const totalStep1Proceeds = step1CoreExitProceeds + step1AccelExitProceeds;
+        const csh2AfterStep1 = csh2Value + totalStep1Proceeds;
+        const csh2PctAfterStep1 = totalNAV > 0 ? (csh2AfterStep1 / totalNAV) * 100 : 0;
+
+        // --- STEP (2): CSH2 兩級階梯判定 + 板塊盾牌三層鎖 + 15.0% 硬底線保護 ---
+        const currentLadderTier = csh2Pct < 15.0 ? 'CIRCUIT_BREAKER' : (csh2Pct < 17.5 ? 'TIGHTENED' : 'NORMAL');
+        const effectiveLadderTier = csh2PctAfterStep1 < 15.0 ? 'CIRCUIT_BREAKER' : (csh2PctAfterStep1 < 17.5 ? 'TIGHTENED' : 'NORMAL');
+        const buyRsiThreshold = effectiveLadderTier === 'TIGHTENED' ? 5 : 15;
+        const buyMinGapGbp = effectiveLadderTier === 'TIGHTENED' ? 300 : 200;
+
+        // 評估三個板塊盾牌狀態 (XWHS, XWUS, XWES)
+        const shieldStatusMap = {};
+        SECTOR_SHIELD_TICKERS.forEach(t => {
+          const item = byTicker[t];
+          const st = sectorShieldState[t] || { lastBuyDate: '', belowMa200Buys: 0 };
+          const hasMa200 = Boolean(item && item.ma200 !== null && item.ma200 > 0);
+          const deepBearLine = hasMa200 ? item.ma200 * 0.85 : null;
+          const isDeepBear = Boolean(hasMa200 && item.price < deepBearLine);
+          const isBelowMa200 = Boolean(hasMa200 && item.price < item.ma200);
+          const effectiveBelowCount = isBelowMa200 ? (st.belowMa200Buys || 0) : 0;
+          const isMax2Locked = Boolean(isBelowMa200 && effectiveBelowCount >= 2);
+          const cooldownElapsed = st.lastBuyDate ? calcTradingDays(st.lastBuyDate) : 999;
+          const cooldownRem = st.lastBuyDate ? Math.max(0, 10 - cooldownElapsed) : 0;
+          const isCooldownLocked = cooldownRem > 0;
+
+          let lockReason = null;
+          if (isDeepBear) lockReason = 'DEEP_BEAR';
+          else if (isCooldownLocked) lockReason = 'COOLDOWN';
+          else if (isMax2Locked) lockReason = 'MAX_2_BELOW_MA200';
+
+          shieldStatusMap[t] = {
+            hasMa200,
+            ma200: item?.ma200 ?? null,
+            deepBearLine,
+            isDeepBear,
+            isBelowMa200,
+            effectiveBelowCount,
+            isMax2Locked,
+            cooldownRem,
+            isCooldownLocked,
+            lockReason,
+            lastBuyDate: st.lastBuyDate || ''
+          };
+        });
+
+        // 篩選符合條件之 Core 買入候選，並依 15.0% 硬底線預算分配 (優先最低 RSI(2)，其次最大缺口)
+        const csh2HardFloorGbp = totalNAV * 0.15;
+        let remainingCoreBuyBudget = Math.max(0, csh2AfterStep1 - csh2HardFloorGbp);
+
+        const coreBuyCandidates = [];
+        calculatedHoldings.forEach(item => {
+          if (item.ticker === 'CSH2' || ACCELERATOR_TICKERS.includes(item.ticker)) return;
+          if (coreTakeProfitMap[item.ticker]) return;
+          const targetValue = totalNAV * (item.targetPct / 100);
+          const difference = item.mktVal - targetValue;
+          const gap = -difference;
+          if (gap <= 0) return;
+
+          const shield = shieldStatusMap[item.ticker];
+          if (shield && shield.lockReason) return;
+          if (effectiveLadderTier === 'CIRCUIT_BREAKER') return;
+
+          if (item.rsi2 < buyRsiThreshold && gap >= buyMinGapGbp) {
+            coreBuyCandidates.push({ item, gap });
+          }
+        });
+
+        coreBuyCandidates.sort((a, b) => (a.item.rsi2 - b.item.rsi2) || (b.gap - a.gap));
+
+        const coreBuyAllocationMap = {};
+        let totalCoreBuySpend = 0;
+
+        coreBuyCandidates.forEach(({ item, gap }) => {
+          if (item.price <= 0) return;
+          if (remainingCoreBuyBudget < buyMinGapGbp) {
+            coreBuyAllocationMap[item.ticker] = {
+              blockedByFloor: true,
+              estShares: 0,
+              spend: 0
+            };
+            return;
+          }
+
+          const cappedBudget = Math.min(gap, remainingCoreBuyBudget);
+          let estShares = Math.round(cappedBudget / item.price);
+          // 嚴格確保此單筆交易不會將 CSH2 推低至 15.0% 以下
+          if (estShares * item.price > remainingCoreBuyBudget) {
+            estShares = Math.floor(remainingCoreBuyBudget / item.price);
+          }
+          if (estShares <= 0) {
+            coreBuyAllocationMap[item.ticker] = {
+              blockedByFloor: true,
+              estShares: 0,
+              spend: 0
+            };
+            return;
+          }
+
+          const actualSpend = estShares * item.price;
+          const wasCapped = actualSpend + 1 < gap && gap > remainingCoreBuyBudget;
+          remainingCoreBuyBudget = Math.max(0, remainingCoreBuyBudget - actualSpend);
+          totalCoreBuySpend += actualSpend;
+
+          coreBuyAllocationMap[item.ticker] = {
+            blockedByFloor: false,
+            wasCapped,
+            estShares,
+            spend: actualSpend
+          };
+        });
+
+        // --- STEP (3): 扣除同日核心買入後，檢核雙引擎加速器 (2.5% + 2.5%，須買後 CSH2 >= 17.5%) ---
+        const postCoreCsh2Value = Math.max(0, csh2AfterStep1 - totalCoreBuySpend);
+        const postCoreCsh2Pct = totalNAV > 0 ? (postCoreCsh2Value / totalNAV) * 100 : 0;
+        const singleShotBudgetGbp = totalNAV * 0.025;
+
+        // LQQ3 趨勢濾網: VNRT T-1 Close >= VNRT MA200 * 0.97
+        const vnrtHasMa200 = Boolean(vnrtItem && vnrtItem.ma200 !== null && vnrtItem.ma200 > 0);
+        const vnrtTrendGateLine = vnrtHasMa200 ? vnrtItem.ma200 * 0.97 : null;
+        const vnrtTrendGatePass = Boolean(vnrtHasMa200 && vnrtItem.price >= vnrtTrendGateLine);
+
+        // LQQ3 進場資格 (僅空倉且非 Legacy 過渡倉)
+        const lqq3IsFlat = Boolean(lqq3Item && lqq3Item.position <= 0);
+        const lqq3HasDd20 = Boolean(lqq3Item && lqq3Item.dd20Pct !== null && lqq3Item.dd20Pct !== undefined);
+        const lqq3TechTriggered = Boolean(
+          lqq3IsFlat &&
+          !legacyOpen &&
+          vnrtTrendGatePass &&
+          lqq3CooldownRem === 0 &&
+          lqq3HasDd20 &&
+          lqq3Item.dd20Pct <= -18.0 &&
+          lqq3Item.rsi2 < 15.0
+        );
+
+        // CRUD 進場資格 (僅空倉、無趨勢濾網、但 Legacy LQQ3 未平倉時暫停)
+        const crudIsFlat = Boolean(crudItem && crudItem.position <= 0);
+        const crudHasDd20 = Boolean(crudItem && crudItem.dd20Pct !== null && crudItem.dd20Pct !== undefined);
+        const crudTechTriggered = Boolean(
+          crudIsFlat &&
+          !legacyOpen &&
+          crudCooldownRem === 0 &&
+          crudHasDd20 &&
+          crudItem.dd20Pct <= -10.0 &&
+          crudItem.rsi2 < 10.0
+        );
+
+        // 資金閘門與同日雙觸發優先序 (Tie-Breaker: 20.0%-22.4% 優先 CRUD、跳過 LQQ3)
+        let maxAccelShots = 0;
+        if (effectiveLadderTier === 'NORMAL') {
+          if (postCoreCsh2Pct >= 22.5) maxAccelShots = 2;
+          else if (postCoreCsh2Pct >= 20.0) maxAccelShots = 1;
+        }
+
+        const accelEntryDecisions = { LQQ3: null, CRUD: null };
+        const csh2AccelFloorGbp = totalNAV * 0.175;
+        let plannedAccelSpend = 0;
+        let shotsUsed = 0;
+
+        // 嚴格單注 2.5% 計算（不強制 Math.max(1, ...)；若不足 1 股則不核准且不扣預算，並雙重校驗買後 CSH2 >= 17.5%）
+        const evaluateAccelShot = (item, isDualTrigger) => {
+          if (maxAccelShots <= 0) {
+            return { approved: false, shares: 0, spend: 0, reason: 'CSH2_GATE_BLOCKED' };
+          }
+          const shares = item && item.price > 0 ? Math.floor(singleShotBudgetGbp / item.price) : 0;
+          if (shares < 1) {
+            return { approved: false, shares: 0, spend: 0, reason: 'INSUFFICIENT_SHOT_BUDGET' };
+          }
+          if (shotsUsed >= maxAccelShots) {
+            return { approved: false, shares: 0, spend: 0, reason: isDualTrigger ? 'TIE_BREAKER_SKIP' : 'CSH2_GATE_BLOCKED' };
+          }
+          const spend = shares * item.price;
+          if ((postCoreCsh2Value - plannedAccelSpend - spend) < csh2AccelFloorGbp - 1e-6) {
+            return { approved: false, shares: 0, spend: 0, reason: 'CSH2_GATE_BLOCKED' };
+          }
+          shotsUsed += 1;
+          plannedAccelSpend += spend;
+          const reason = isDualTrigger
+            ? (maxAccelShots >= 2 ? 'BOTH_APPROVED' : 'TIE_BREAKER_WIN')
+            : 'APPROVED';
+          return { approved: true, shares, spend, reason };
+        };
+
+        // 同日雙觸發優先序：先評估 CRUD，再評估 LQQ3
+        const isDualTrigger = lqq3TechTriggered && crudTechTriggered;
+        if (crudTechTriggered) {
+          accelEntryDecisions.CRUD = evaluateAccelShot(crudItem, isDualTrigger);
+        }
+        if (lqq3TechTriggered) {
+          accelEntryDecisions.LQQ3 = evaluateAccelShot(lqq3Item, isDualTrigger);
+        }
+
+        const finalPostTradeCsh2Pct = totalNAV > 0
+          ? (Math.max(0, postCoreCsh2Value - plannedAccelSpend) / totalNAV) * 100
+          : 0;
+
+        // --- 產出主矩陣每行完整訊號 ---
+        const rows = calculatedHoldings.map(item => {
+          const currentWeight = totalNAV > 0 ? (item.mktVal / totalNAV) * 100 : 0;
+          const targetValue = totalNAV * (item.targetPct / 100);
+          const difference = item.mktVal - targetValue;
+          const overweightPct = currentWeight - item.targetPct;
+
           let signal = { code: 'HOLD', label: '⏸️ 按兵不動', color: 'bg-slate-800 text-slate-300' };
 
-          if (item.ticker === 'LQQ3') {
-            const daysHeld = calcTradingDays(lqq3Config.buyDate);
-            const vnrtItem = calculatedHoldings.find(h => h.ticker === 'VNRT');
-            const isVnrtOverbought = vnrtItem && vnrtItem.rsi2 > 85;
-            const stopPriceGbp = lqq3Config.hardStopPriceGbp ?? 162.0;
-            const timeStopDays = lqq3Config.targetHoldDays || 15;
-
-            if (item.position <= 0) {
-              signal = { code: 'STANDBY', label: '⏳ 空倉待命 (GTC 網格掛單)', color: 'bg-slate-800 text-slate-300 border border-slate-700' };
-            } else if (item.price < stopPriceGbp) {
+          if (item.ticker === 'CSH2') {
+            if (currentLadderTier === 'CIRCUIT_BREAKER') {
               signal = {
-                code: 'PRICE_STOP',
-                label: `🚨 觸發價格止損 (<£${fmtNum(stopPriceGbp, 2)} / ${Math.round(stopPriceGbp * 100).toLocaleString()}p)`,
+                code: 'CIRCUIT_BREAKER',
+                label: '🚨 硬斷路器 (<15.0%・全面停買)',
                 color: 'bg-rose-600 text-white font-bold animate-pulse'
               };
-            } else if (item.pnlPct >= lqq3Config.takeProfitPct || isVnrtOverbought) {
-              const reason = isVnrtOverbought ? 'VNRT RSI>85' : `+${fmtNum(item.pnlPct, 1)}%`;
+            } else if (currentLadderTier === 'TIGHTENED') {
               signal = {
-                code: 'TAKE_PROFIT',
-                label: `🎯 觸發止賺 (${reason}) 沽半倉→移平手→撥入CSH2`,
-                color: 'bg-emerald-600 text-white font-bold animate-pulse'
-              };
-            } else if (daysHeld >= timeStopDays) {
-              signal = {
-                code: 'TIME_STOP',
-                label: `⚠️ 時間止損 (${daysHeld}/${timeStopDays}交易日・建議減半倉)`,
+                code: 'TIGHTENED',
+                label: '⚠️ 收緊防禦 (15–17.5%・暫停加速器)',
                 color: 'bg-amber-600 text-white font-bold'
               };
             } else {
               signal = {
-                code: 'HOLD_ATTACK',
-                label: `🚀 戰術持倉中 (第 ${daysHeld}/${timeStopDays} 交易日)`,
-                color: 'bg-indigo-900/80 text-indigo-200 border border-indigo-500/50'
+                code: 'NORMAL_POOL',
+                label: `🛡️ 正常彈藥池 (${fmtNum(csh2Pct, 1)}% NAV)`,
+                color: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium'
+              };
+            }
+          } else if (item.ticker === 'LQQ3') {
+            if (item.position > 0 && accelExitSignals.LQQ3) {
+              signal = accelExitSignals.LQQ3;
+            } else if (accelEntryDecisions.LQQ3?.approved) {
+              signal = {
+                code: 'ACCEL_BUY',
+                label: `🟢 單注2.5%進場 ~${accelEntryDecisions.LQQ3.shares} 股`,
+                color: 'bg-emerald-600 text-white font-bold animate-pulse'
+              };
+            } else if (accelEntryDecisions.LQQ3?.reason === 'INSUFFICIENT_SHOT_BUDGET') {
+              signal = {
+                code: 'SHOT_TOO_SMALL',
+                label: `⚠️ 單注2.5%不足1股 (${fmtGBP(singleShotBudgetGbp)})`,
+                color: 'bg-amber-950/80 text-amber-300 border border-amber-600/50'
+              };
+            } else if (accelEntryDecisions.LQQ3?.reason === 'TIE_BREAKER_SKIP') {
+              signal = {
+                code: 'TIE_SKIP',
+                label: '⏭️ 雙觸發跳過 (20–22.4% 優先CRUD)',
+                color: 'bg-amber-950/80 text-amber-300 border border-amber-600/50'
+              };
+            } else if (accelEntryDecisions.LQQ3?.reason === 'CSH2_GATE_BLOCKED') {
+              signal = {
+                code: 'GATE_BLOCKED',
+                label: `🛡️ 暫停進場 (扣核心後CSH2 ${fmtNum(postCoreCsh2Pct, 1)}%<20%)`,
+                color: 'bg-amber-950/80 text-amber-300 border border-amber-600/50'
+              };
+            } else if (lqq3CooldownRem > 0) {
+              signal = {
+                code: 'COOLDOWN',
+                label: `❄️ 止損冷卻中 (尚餘 ${lqq3CooldownRem} 交易日)`,
+                color: 'bg-cyan-950/80 text-cyan-300 border border-cyan-700/50'
+              };
+            } else if (!vnrtHasMa200 || !lqq3HasDd20) {
+              signal = {
+                code: 'WAIT_DATA',
+                label: '⏳ 待同步 MA200 / DD20',
+                color: 'bg-slate-800 text-slate-400 border border-slate-700'
+              };
+            } else if (!vnrtTrendGatePass) {
+              signal = {
+                code: 'TREND_BLOCKED',
+                label: '🚫 VNRT 趨勢濾網關閉 (<97% MA200)',
+                color: 'bg-rose-950/70 text-rose-300 border border-rose-700/40'
+              };
+            } else {
+              signal = {
+                code: 'STANDBY',
+                label: '⏳ 空倉待命 (DD20≤-18% & RSI<15)',
+                color: 'bg-slate-800 text-slate-300 border border-slate-700'
               };
             }
           } else if (item.ticker === 'CRUD') {
-            signal = { code: 'CLOSED', label: '❌ 已退場歸零', color: 'bg-slate-900 text-slate-500' };
-          } else if (item.ticker === 'CSH2') {
-            if (!isCsh2Safe) {
-              const estShares = Math.ceil((0.20 * trueCsh2Denominator - csh2Value) / item.price);
+            if (item.position > 0 && accelExitSignals.CRUD) {
+              signal = accelExitSignals.CRUD;
+            } else if (legacyOpen) {
               signal = {
-                code: 'DEFEND_CSH2',
-                label: `🚨 補充防線 +${estShares} 股`,
-                color: 'bg-rose-600 text-white font-bold animate-pulse'
+                code: 'LEGACY_PAUSE',
+                label: '⏸️ 暫停進場 (Legacy LQQ3 尚未平倉)',
+                color: 'bg-indigo-950/70 text-indigo-300 border border-indigo-500/40'
+              };
+            } else if (accelEntryDecisions.CRUD?.approved) {
+              const tag = accelEntryDecisions.CRUD.reason === 'TIE_BREAKER_WIN' ? ' [優先權]' : '';
+              signal = {
+                code: 'ACCEL_BUY',
+                label: `🟢 單注2.5%進場${tag} ~${accelEntryDecisions.CRUD.shares} 股`,
+                color: 'bg-emerald-600 text-white font-bold animate-pulse'
+              };
+            } else if (accelEntryDecisions.CRUD?.reason === 'INSUFFICIENT_SHOT_BUDGET') {
+              signal = {
+                code: 'SHOT_TOO_SMALL',
+                label: `⚠️ 單注2.5%不足1股 (${fmtGBP(singleShotBudgetGbp)})`,
+                color: 'bg-amber-950/80 text-amber-300 border border-amber-600/50'
+              };
+            } else if (accelEntryDecisions.CRUD?.reason === 'CSH2_GATE_BLOCKED') {
+              signal = {
+                code: 'GATE_BLOCKED',
+                label: `🛡️ 暫停進場 (扣核心後CSH2 ${fmtNum(postCoreCsh2Pct, 1)}%<20%)`,
+                color: 'bg-amber-950/80 text-amber-300 border border-amber-600/50'
+              };
+            } else if (crudCooldownRem > 0) {
+              signal = {
+                code: 'COOLDOWN',
+                label: `❄️ 止損冷卻中 (尚餘 ${crudCooldownRem} 交易日)`,
+                color: 'bg-cyan-950/80 text-cyan-300 border border-cyan-700/50'
+              };
+            } else if (!crudHasDd20) {
+              signal = {
+                code: 'WAIT_DATA',
+                label: '⏳ 待同步 DD20 (請抓 Yahoo LSE)',
+                color: 'bg-slate-800 text-slate-400 border border-slate-700'
+              };
+            } else {
+              signal = {
+                code: 'STANDBY',
+                label: '⏳ 空倉待命 (DD20≤-10% & RSI<10)',
+                color: 'bg-slate-800 text-slate-300 border border-slate-700'
               };
             }
           } else {
-            const absDiff = Math.abs(difference);
-            const isUnderweight = difference < 0;
-            const isOverweight = difference > 0;
+            // Core Non-CSH2 Assets (VNRT, EXCS, SJPA, VERX, XWHS, XWUS, XWES, SGLN)
+            const tpInfo = coreTakeProfitMap[item.ticker];
+            const shield = shieldStatusMap[item.ticker];
+            const buyAlloc = coreBuyAllocationMap[item.ticker];
+            const gap = -difference;
 
-            if (isUnderweight) {
-              if (item.rsi2 < 15 && absDiff >= rebalanceThreshold) {
-                const estShares = Math.max(1, Math.round(absDiff / item.price));
+            if (tpInfo) {
+              const tpLabel = (tpInfo.isHardDriftTrim && tpInfo.isMomentumTP)
+                ? `🔴 硬超重+超買減倉 ~${tpInfo.estShares} 股`
+                : tpInfo.isHardDriftTrim
+                ? `🔴 硬超重減倉 (≥+2%) ~${tpInfo.estShares} 股`
+                : `🔴 動能止賺 (+1% & RSI>85) ~${tpInfo.estShares} 股`;
+              signal = {
+                code: 'TAKE_PROFIT',
+                label: tpLabel,
+                color: 'bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold'
+              };
+            } else if (shield && shield.isDeepBear) {
+              signal = {
+                code: 'DEEP_BEAR_HALT',
+                label: '🛑 深熊熔斷 (<85% MA200・須人工審核)',
+                color: 'bg-rose-950 text-rose-300 border border-rose-500/60 font-bold'
+              };
+            } else if (difference < 0) {
+              if (effectiveLadderTier === 'CIRCUIT_BREAKER') {
+                if (item.rsi2 < 15 && gap >= 200) {
+                  signal = {
+                    code: 'HALTED_CB',
+                    label: '🚨 斷路器停買 (CSH2 < 15.0%)',
+                    color: 'bg-rose-950/90 text-rose-300 border border-rose-600/60 font-bold'
+                  };
+                }
+              } else if (shield && shield.isCooldownLocked && item.rsi2 < buyRsiThreshold) {
                 signal = {
-                  code: 'BUY',
-                  label: `🟢 建議買入 ~${estShares} 股`,
-                  color: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold'
-                };
-              } else if (item.rsi2 < 15 && absDiff < rebalanceThreshold) {
-                signal = {
-                  code: 'WATCH_BUY',
-                  label: `👀 超賣觀察 (缺口<£${rebalanceThreshold})`,
+                  code: 'SHIELD_COOLDOWN',
+                  label: `❄️ 盾牌冷卻中 (尚餘 ${shield.cooldownRem} 交易日)`,
                   color: 'bg-cyan-950/80 text-cyan-300 border border-cyan-700/50'
                 };
-              }
-            } else if (isOverweight) {
-              if (item.rsi2 > 85) {
-                const estShares = Math.max(1, Math.round(absDiff / item.price));
+              } else if (shield && shield.isMax2Locked && item.rsi2 < buyRsiThreshold) {
                 signal = {
-                  code: 'TAKE_PROFIT',
-                  label: `🔴 超買止賺 ~${estShares} 股`,
-                  color: 'bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold'
+                  code: 'SHIELD_MAX2',
+                  label: '🔒 MA200下已滿2次買入 (待收復重置)',
+                  color: 'bg-amber-950/80 text-amber-300 border border-amber-600/50'
+                };
+              } else if (buyAlloc) {
+                if (buyAlloc.blockedByFloor) {
+                  signal = {
+                    code: 'FLOOR_BLOCKED',
+                    label: '⚠️ 買入受限 (將觸及 CSH2 15% 硬底線)',
+                    color: 'bg-amber-950/90 text-amber-300 border border-amber-500/50 font-semibold'
+                  };
+                } else if (buyAlloc.wasCapped) {
+                  signal = {
+                    code: 'BUY_CAPPED',
+                    label: `🟢 限額買入 ~${buyAlloc.estShares} 股 (守15%底線)`,
+                    color: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold'
+                  };
+                } else if (effectiveLadderTier === 'TIGHTENED') {
+                  signal = {
+                    code: 'BUY_TIGHTENED',
+                    label: `🟡 防禦極端買入 ~${buyAlloc.estShares} 股 (RSI<5)`,
+                    color: 'bg-amber-500/20 text-amber-200 border border-amber-400/50 font-bold'
+                  };
+                } else {
+                  signal = {
+                    code: 'BUY',
+                    label: `🟢 建議買入 ~${buyAlloc.estShares} 股`,
+                    color: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold'
+                  };
+                }
+              } else if (item.rsi2 < buyRsiThreshold && gap < buyMinGapGbp) {
+                signal = {
+                  code: 'WATCH_BUY',
+                  label: `👀 超賣觀察 (缺口 < £${buyMinGapGbp})`,
+                  color: 'bg-cyan-950/80 text-cyan-300 border border-cyan-700/50'
+                };
+              } else if (effectiveLadderTier === 'TIGHTENED' && item.rsi2 < 15 && item.rsi2 >= 5 && gap >= 200) {
+                signal = {
+                  code: 'TIGHTENED_FILTER',
+                  label: '🛡️ 收緊過濾 (15–17.5% 須 RSI<5)',
+                  color: 'bg-slate-800 text-amber-300 border border-amber-700/40'
                 };
               }
+            } else if (difference > 0 && (overweightPct >= 1.0 && item.rsi2 > 85 || overweightPct >= 2.0) && difference < 200) {
+              signal = {
+                code: 'WATCH_TP',
+                label: '👀 超重觀察 (溢額 < £200)',
+                color: 'bg-slate-800 text-slate-300 border border-slate-700'
+              };
             }
           }
 
@@ -759,22 +1519,62 @@
             currentWeight,
             targetValue,
             difference,
+            overweightPct,
+            shieldStatus: shieldStatusMap[item.ticker] || null,
             signal
           };
         });
-      }, [calculatedHoldings, totalNAV, rebalanceThreshold, lqq3Config, isCsh2Safe, trueCsh2Denominator, csh2Value]);
 
-      const lqq3Item = useMemo(() => {
-        return summaryTableData.find(h => h.ticker === 'LQQ3');
-      }, [summaryTableData]);
+        return {
+          rows,
+          currentLadderTier,
+          effectiveLadderTier,
+          buyRsiThreshold,
+          buyMinGapGbp,
+          step1CoreExitProceeds,
+          step1AccelExitProceeds,
+          totalStep1Proceeds,
+          csh2AfterStep1,
+          csh2PctAfterStep1,
+          totalCoreBuySpend,
+          postCoreCsh2Value,
+          postCoreCsh2Pct,
+          plannedAccelSpend,
+          finalPostTradeCsh2Pct,
+          singleShotBudgetGbp,
+          maxAccelShots,
+          legacyOpen,
+          lqq3DaysHeld,
+          crudDaysHeld,
+          lqq3CooldownRem,
+          crudCooldownRem,
+          vnrtItem,
+          vnrtHasMa200,
+          vnrtTrendGateLine,
+          vnrtTrendGatePass,
+          lqq3TechTriggered,
+          crudTechTriggered,
+          accelEntryDecisions,
+          shieldStatusMap
+        };
+      }, [calculatedHoldings, totalNAV, csh2Value, csh2Pct, sectorShieldState, accelConfig]);
 
-      const lqq3DaysHeld = useMemo(() => {
-        return calcTradingDays(lqq3Config.buyDate);
-      }, [lqq3Config.buyDate]);
+      const lqq3Row = useMemo(() => quantEngine.rows.find(r => r.ticker === 'LQQ3'), [quantEngine.rows]);
+      const crudRow = useMemo(() => quantEngine.rows.find(r => r.ticker === 'CRUD'), [quantEngine.rows]);
+      const accelTotalVal = (lqq3Row ? lqq3Row.mktVal : 0) + (crudRow ? crudRow.mktVal : 0);
+      const accelTotalPct = totalNAV > 0 ? (accelTotalVal / totalNAV) * 100 : 0;
 
+      // 行內修改處理（嚴格阻擋 <= 0 價格，防止 Infinity/NaN 股數計算）
       const handleCellEdit = (ticker, field, rawVal) => {
         const val = parseFloat(rawVal);
-        if (isNaN(val) || val < 0) return;
+        if (!Number.isFinite(val)) return;
+        if (field === 'price' && val <= 0) {
+          setPriceGuardMsg(`已阻擋 ${ticker} 的無效價格（須嚴格大於 0），避免股數計算出現 Infinity/NaN。`);
+          setTimeout(() => setPriceGuardMsg(''), 4000);
+          return;
+        }
+        if (field === 'position' && val < 0) return;
+
         const currentItem = holdings.find(h => h.ticker === ticker);
         if (currentItem && Number(currentItem[field]) === val) return;
 
@@ -818,7 +1618,37 @@
         }));
       };
 
-      // 答「是」：覆寫手動更改為最新下載的 data.json
+      // 更新板塊盾牌追蹤欄位
+      const updateSectorShield = (ticker, patch) => {
+        setSectorShieldState(prev => ({
+          ...prev,
+          [ticker]: {
+            ...(prev[ticker] || { lastBuyDate: '', belowMa200Buys: 0 }),
+            ...patch
+          }
+        }));
+      };
+
+      // 快捷按鈕：記錄今日執行一次板塊盾牌機械買入
+      const recordShieldBuyToday = (ticker) => {
+        const row = quantEngine.rows.find(r => r.ticker === ticker);
+        const hasMa200 = Boolean(row && row.ma200 !== null && row.ma200 > 0);
+        const isBelowMa200 = Boolean(hasMa200 && row.price < row.ma200);
+        setSectorShieldState(prev => {
+          const cur = prev[ticker] || { lastBuyDate: '', belowMa200Buys: 0 };
+          return {
+            ...prev,
+            [ticker]: {
+              lastBuyDate: getTodayUtcDateStr(),
+              belowMa200Buys: hasMa200
+                ? (isBelowMa200 ? (cur.belowMa200Buys || 0) + 1 : 0)
+                : (cur.belowMa200Buys || 0)
+            }
+          };
+        });
+      };
+
+      // 雲端覆寫手動更改回應
       const handleAcceptCloudOverwrite = () => {
         const cloud = pendingCloudOverwrite || latestCloudData;
         setManualOverrides(null);
@@ -828,7 +1658,6 @@
         }
       };
 
-      // 答「否」：保留手動更改，並把基準版本對齊到本次 data.json（直到下一次 data.json 再更新才再詢問）
       const handleKeepManualOverrides = () => {
         if (pendingCloudOverwrite) {
           setManualOverrides(prev => prev ? {
@@ -839,7 +1668,6 @@
         setPendingCloudOverwrite(null);
       };
 
-      // 主動放棄手動修改，還原雲端 data.json
       const handleDiscardManualOverrides = () => {
         setManualOverrides(null);
         setPendingCloudOverwrite(null);
@@ -848,21 +1676,21 @@
         }
       };
 
-      // Yahoo Finance LSE (.L) 抓數並重算全組合 Wilder RSI(2), RSI(14), MA4, MA30
+      // --- Yahoo Finance LSE (.L) 2 年日線抓數（嚴格零前瞻 + MA200 + DD20 + GBp/USD 換算） ---
       const fetchLiveMarketData = async () => {
         if (isFetchingApi) return;
         setIsFetchingApi(true);
         setApiStatus(prev => ({
           ...prev,
           type: 'loading',
-          message: '正在透過 Yahoo Finance 抓取倫敦交易所 (LSE .L) 3 個月日線並重算 Wilder RSI/MA...'
+          message: '正在透過 Yahoo Finance 抓取 11 隻 LSE (.L) 2 年日線 (≥250 交易日)，以 T-1 官方收市價重算 Wilder RSI/MA200/DD20...'
         }));
 
         try {
-          let gbpUsd = apiStatus.gbpUsdRate || 1.318;
+          let gbpUsd = apiStatus.gbpUsdRate > 0 ? apiStatus.gbpUsdRate : 1.2991;
           try {
             const fxChart = await fetchYahooChartWithFallback('GBPUSD=X');
-            if (fxChart.closes.length > 0) {
+            if (fxChart.closes.length > 0 && fxChart.closes[fxChart.closes.length - 1] > 0) {
               gbpUsd = fxChart.closes[fxChart.closes.length - 1];
             }
           } catch (fxErr) {
@@ -903,24 +1731,32 @@
             let priceGbp = indicators.latestRawClose;
             let ma4Gbp = indicators.ma4;
             let ma30Gbp = indicators.ma30;
+            let ma200Gbp = indicators.ma200;
+
             if (meta.isPence) {
               priceGbp = priceGbp / 100;
               ma4Gbp = ma4Gbp / 100;
               ma30Gbp = ma30Gbp / 100;
+              if (ma200Gbp !== null) ma200Gbp = ma200Gbp / 100;
             }
-            if (meta.isUsd) {
+            if (meta.isUsd && gbpUsd > 0) {
               priceGbp = priceGbp / gbpUsd;
               ma4Gbp = ma4Gbp / gbpUsd;
               ma30Gbp = ma30Gbp / gbpUsd;
+              if (ma200Gbp !== null) ma200Gbp = ma200Gbp / gbpUsd;
             }
+
+            if (priceGbp <= 0) return h;
 
             return {
               ...h,
               price: Number(priceGbp.toFixed(4)),
               rsi2: indicators.rsi2,
               rsi14: indicators.rsi14,
-              ma4: Number(ma4Gbp.toFixed(2)),
-              ma30: Number(ma30Gbp.toFixed(2))
+              ma4: Number(ma4Gbp.toFixed(4)),
+              ma30: Number(ma30Gbp.toFixed(4)),
+              ma200: ma200Gbp !== null ? Number(ma200Gbp.toFixed(4)) : null,
+              dd20Pct: indicators.dd20Pct
             };
           }));
 
@@ -936,7 +1772,7 @@
           setLastUpdated(nowStr);
           setApiStatus({
             type: 'success',
-            message: `已透過 Yahoo Finance 同步 ${successCount}/${tickers.length} 隻 LSE (.L) ETF 真實行情並重算 Wilder RSI/MA (GBP/USD: ${gbpUsd.toFixed(4)})`,
+            message: `已透過 Yahoo Finance 同步 ${successCount}/${tickers.length} 隻 LSE (.L) 官方收市價並重算 RSI/MA200/DD20 (GBP/USD: ${gbpUsd.toFixed(4)})`,
             gbpUsdRate: gbpUsd
           });
         } catch (err) {
@@ -950,7 +1786,7 @@
         }
       };
 
-      // 匯入解析 (支援 IBKR Flex CSV 或自訂剪貼簿表格)
+      // --- IBKR CSV / 剪貼簿匯入解析 ---
       const handleParseCSV = () => {
         if (!importText.trim()) {
           setImportMsg({ type: 'error', text: '請先貼上 CSV 內容或剪貼簿表格！' });
@@ -969,12 +1805,12 @@
           lines.forEach(line => {
             const cols = line.split(/[,\t;]/).map(c => c.replace(/^"|"$/g, '').trim());
             if (cols.length >= 2) {
-              let rawSymbol = cols[0].toUpperCase();
+              const rawSymbol = cols[0].toUpperCase();
               const cleanSymbol = rawSymbol.replace(/L$/, '');
 
               if (cleanSymbol === 'GBP' || cleanSymbol === 'CASH') {
                 const numVal = parseFloat(cols[cols.length - 1]) || parseFloat(cols[1]);
-                if (!isNaN(numVal)) detectedCash = numVal;
+                if (!isNaN(numVal) && numVal >= 0) detectedCash = numVal;
               } else {
                 const targetIdx = newHoldings.findIndex(h => h.ticker === cleanSymbol);
                 if (targetIdx !== -1) {
@@ -982,7 +1818,7 @@
                   const costOrAvg = parseFloat(cols[2]);
                   const mktPrice = parseFloat(cols[3]);
 
-                  if (!isNaN(pos)) {
+                  if (!isNaN(pos) && pos >= 0) {
                     newHoldings[targetIdx].position = pos;
                     csvPosOv[cleanSymbol] = pos;
                     if (!isNaN(costOrAvg) && costOrAvg > 0) {
@@ -1030,7 +1866,7 @@
             });
             setTimeout(() => setActiveTab('summary'), 1200);
           } else {
-            setImportMsg({ type: 'error', text: '未能識別出標準代號 (CSH2, VNRT, LQQ3 等)，請確認格式為「代號, 股數, 均價, 現價」。' });
+            setImportMsg({ type: 'error', text: '未能識別出 v3.0 活躍代號 (CSH2, VNRT, EXCS, SJPA, VERX, XWHS, XWUS, XWES, SGLN, LQQ3, CRUD)，請確認格式為「代號, 股數, 均價, 現價」。' });
           }
         } catch (err) {
           setImportMsg({ type: 'error', text: '解析發生錯誤：' + err.message });
@@ -1039,17 +1875,18 @@
 
       const exportJSON = () => {
         const payload = {
+          version: "3.0",
           exportDate: new Date().toISOString(),
           freeCash,
-          rebalanceThreshold,
           holdings,
-          lqq3Config,
+          sectorShieldState,
+          accelConfig,
           manualOverrides
         };
         const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(payload, null, 2));
         const downloadAnchor = document.createElement('a');
         downloadAnchor.setAttribute("href", dataStr);
-        downloadAnchor.setAttribute("download", `IBUK_Portfolio_Backup_${new Date().toISOString().slice(0, 10)}.json`);
+        downloadAnchor.setAttribute("download", `IBUK_Portfolio_v3_Backup_${getTodayUtcDateStr()}.json`);
         document.body.appendChild(downloadAnchor);
         downloadAnchor.click();
         downloadAnchor.remove();
@@ -1062,14 +1899,28 @@
         reader.onload = (event) => {
           try {
             const parsed = JSON.parse(event.target.result);
-            if (parsed.holdings) setHoldings(parsed.holdings);
-            if (parsed.freeCash !== undefined) setFreeCash(parsed.freeCash);
-            if (parsed.rebalanceThreshold !== undefined) setRebalanceThreshold(Number(parsed.rebalanceThreshold) || 300);
-            if (parsed.lqq3Config) setLqq3Config(parsed.lqq3Config);
-            if (parsed.manualOverrides !== undefined) {
-              setManualOverrides(hasActiveOverrides(parsed.manualOverrides) ? parsed.manualOverrides : null);
+            if (parsed.holdings) setHoldings(sanitizeHoldingsV3(parsed.holdings));
+            if (parsed.freeCash !== undefined && !isNaN(Number(parsed.freeCash))) {
+              setFreeCash(Math.max(0, Number(parsed.freeCash)));
             }
-            setImportMsg({ type: 'success', text: 'JSON 備份檔恢復成功！所有數據已跨裝置同步。' });
+            if (parsed.sectorShieldState && typeof parsed.sectorShieldState === 'object') {
+              const sanitizedShield = {};
+              SECTOR_SHIELD_TICKERS.forEach(t => {
+                const item = parsed.sectorShieldState[t] || {};
+                sanitizedShield[t] = {
+                  lastBuyDate: typeof item.lastBuyDate === 'string' ? item.lastBuyDate : '',
+                  belowMa200Buys: Math.max(0, parseInt(item.belowMa200Buys, 10) || 0)
+                };
+              });
+              setSectorShieldState(sanitizedShield);
+            }
+            if (parsed.accelConfig && typeof parsed.accelConfig === 'object') {
+              setAccelConfig({ ...INITIAL_ACCEL_CONFIG, ...parsed.accelConfig });
+            }
+            if (parsed.manualOverrides !== undefined) {
+              setManualOverrides(cleanRetiredFromOverrides(parsed.manualOverrides));
+            }
+            setImportMsg({ type: 'success', text: 'JSON 備份檔恢復成功！已自動對齊 v3.0 標的結構。' });
             setLastUpdated(new Date().toLocaleTimeString('zh-HK'));
           } catch (err) {
             setImportMsg({ type: 'error', text: '無效的 JSON 檔案格式。' });
@@ -1080,20 +1931,38 @@
 
       const resetDefault = () => {
         setHoldings(INITIAL_HOLDINGS);
-        setFreeCash(1767.88);
-        setRebalanceThreshold(300);
-        setLqq3Config(INITIAL_LQQ3_PARAMS);
+        setFreeCash(58.10);
+        setSectorShieldState(INITIAL_SECTOR_SHIELD);
+        setAccelConfig(INITIAL_ACCEL_CONFIG);
         setManualOverrides(null);
         setPendingCloudOverwrite(null);
-        setImportMsg({ type: 'success', text: '已重置為預設基準數據並清除手動修改紀錄！' });
+        setImportMsg({ type: 'success', text: '已重置為 v3.0 基準數據（2026-12-04 快照）並清除手動修改紀錄！' });
       };
 
-      const updateTrancheStatus = (id, newStatus) => {
-        setLqq3Config(prev => ({
-          ...prev,
-          tranches: prev.tranches.map(t => t.id === id ? { ...t, status: newStatus } : t)
-        }));
-      };
+      // CSH2 階梯視覺樣式
+      const csh2TierMeta = quantEngine.currentLadderTier === 'CIRCUIT_BREAKER'
+        ? {
+            border: 'border-rose-500 animate-pulse',
+            text: 'text-rose-400',
+            badge: 'bg-rose-600 text-white',
+            label: '🚨 硬斷路器 (<15%)',
+            rule: '全面停買 • 嚴禁推低 CSH2 < 15.0%'
+          }
+        : quantEngine.currentLadderTier === 'TIGHTENED'
+        ? {
+            border: 'border-amber-500/60',
+            text: 'text-amber-400',
+            badge: 'bg-amber-500/20 text-amber-300 border border-amber-500/40',
+            label: '⚠️ 收緊防禦 (15–17.5%)',
+            rule: '僅 RSI<5 & -£300 買入 • 暫停加速器'
+          }
+        : {
+            border: 'border-emerald-500/30',
+            text: 'text-emerald-400',
+            badge: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30',
+            label: '🛡️ 正常模式 (≥17.5%)',
+            rule: 'RSI(2)<15 & -£200 • 加速器須買後 ≥17.5%'
+          };
 
       return (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
@@ -1101,44 +1970,44 @@
           <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-6 border-b border-slate-800">
             <div>
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-950">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-950 shrink-0">
                   <i className="fas fa-chart-line text-white text-lg"></i>
                 </div>
                 <div>
-                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white flex items-center gap-2">
+                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white flex flex-wrap items-center gap-2">
                     IBUK 量化配置戰情室
-                    <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                      ISA 跨平台 Web App
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
+                      v3.0 Standalone 4A
                     </span>
                   </h1>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    全天候自動導航系統 • 告別 M365 限制 • 數據自動儲存於本機瀏覽器
+                    核心 95% (9 隻 GBP) + 雙引擎加速器 5% (LQQ3 / CRUD) • 統一 Total NAV 口徑 • T+1 14:30–16:00 GMT 限價執行
                   </p>
                 </div>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full md:w-auto">
-              <div className="text-xs text-slate-400 bg-slate-900 px-3 py-2 rounded-lg border border-slate-800 flex items-center gap-2">
+              <div className="text-xs text-slate-400 bg-slate-900 px-3 py-2 rounded-lg border border-slate-800 flex items-center gap-2 whitespace-nowrap">
                 <span className={`w-2 h-2 rounded-full ${apiStatus.type === 'error' ? 'bg-rose-500' : isFetchingApi ? 'bg-amber-400 animate-ping' : 'bg-emerald-500 animate-pulse'}`}></span>
                 更新: <span className="mono text-slate-200">{lastUpdated}</span>
               </div>
               <button
                 onClick={fetchLiveMarketData}
                 disabled={isFetchingApi}
-                className={`px-3.5 py-2 rounded-lg text-xs font-medium transition flex items-center gap-1.5 border ${
+                className={`px-3.5 py-2 rounded-lg text-xs font-medium transition flex items-center gap-1.5 border whitespace-nowrap ${
                   isFetchingApi
                     ? 'bg-slate-800 text-slate-400 border-slate-700 cursor-wait'
                     : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500 shadow-lg shadow-emerald-950/60'
                 }`}
-                title="透過 Yahoo Finance 抓取倫敦交易所 (LSE .L) 日線並重算 Wilder RSI/MA"
+                title="透過 Yahoo Finance 抓取 11 隻 LSE (.L) 2 年官方日線並重算 Wilder RSI / MA200 / DD20"
               >
                 <i className={`fas fa-sync-alt ${isFetchingApi ? 'animate-spin' : ''}`}></i>
-                {isFetchingApi ? '抓取 Yahoo LSE 報價中...' : '抓 Yahoo LSE 行情'}
+                {isFetchingApi ? '抓取 Yahoo LSE (2Y)...' : '抓 Yahoo LSE 行情'}
               </button>
               <button
                 onClick={exportJSON}
-                className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3.5 py-2 rounded-lg text-xs font-medium transition flex items-center gap-1.5"
+                className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3.5 py-2 rounded-lg text-xs font-medium transition flex items-center gap-1.5 whitespace-nowrap"
                 title="下載 JSON 備份以便在不同電腦間同步"
               >
                 <i className="fas fa-download"></i> 匯出備份
@@ -1162,9 +2031,17 @@
                 }`}></i>
                 <span>{apiStatus.message}</span>
               </div>
-              <span className="text-[11px] opacity-80">
-                * 技術指標採用與 Excel Data_XXX 一致之 Wilder's 平滑演算法重算
+              <span className="text-[11px] opacity-80 whitespace-nowrap">
+                * 嚴格零前瞻 T-1 官方收市價 (Wilder RSI / MA200 / DD20)
               </span>
+            </div>
+          )}
+
+          {/* 價格 <= 0 防護提示 */}
+          {priceGuardMsg && (
+            <div className="mt-3 px-4 py-2.5 rounded-xl border border-rose-500/50 bg-rose-950/60 text-rose-200 text-xs flex items-center gap-2">
+              <i className="fas fa-ban text-rose-400"></i>
+              <span>{priceGuardMsg}</span>
             </div>
           )}
 
@@ -1244,62 +2121,63 @@
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 my-6">
             {/* KPI 1: Total NAV */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg relative overflow-hidden">
-              <div className="flex justify-between items-start">
+              <div className="flex justify-between items-start gap-2">
                 <div>
                   <p className="text-xs font-medium text-slate-400 uppercase tracking-wider">總資產淨值 (Total NAV)</p>
-                  <h2 className="text-2xl sm:text-3xl font-bold text-white mono mt-1.5">{fmtGBP(totalNAV)}</h2>
+                  <h2 className="text-2xl sm:text-3xl font-bold text-white mono mt-1.5 whitespace-nowrap">{fmtGBP(totalNAV)}</h2>
                 </div>
-                <span className="p-2 bg-slate-800 rounded-lg text-slate-300">
+                <span className="p-2 bg-slate-800 rounded-lg text-slate-300 shrink-0">
                   <i className="fas fa-wallet"></i>
                 </span>
               </div>
-              <div className="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-xs">
-                <span className="text-slate-400">股票持倉: <span className="text-slate-200 mono">{fmtGBP(totalPositionsVal)}</span></span>
-                <span className={`mono font-medium ${totalUnrealizedPnL >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              <div className="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-xs gap-2">
+                <span className="text-slate-400 whitespace-nowrap">持倉: <span className="text-slate-200 mono">{fmtGBP(totalPositionsVal)}</span></span>
+                <span className={`mono font-medium whitespace-nowrap ${totalUnrealizedPnL >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                   {totalUnrealizedPnL >= 0 ? '+' : ''}{fmtGBP(totalUnrealizedPnL)} ({fmtNum(totalPnLPct, 2)}%)
                 </span>
               </div>
             </div>
 
-            {/* KPI 2: 真實 CSH2 防守佔比 */}
-            <div className={`bg-slate-900 border rounded-2xl p-5 shadow-lg relative overflow-hidden ${isCsh2Safe ? 'border-emerald-500/30' : 'border-rose-500 animate-pulse'}`}>
-              <div className="flex justify-between items-start">
+            {/* KPI 2: 統一口徑 CSH2 兩級階梯佔比 */}
+            <div className={`bg-slate-900 border rounded-2xl p-5 shadow-lg relative overflow-hidden ${csh2TierMeta.border}`}>
+              <div className="flex justify-between items-start gap-2">
                 <div>
-                  <p className="text-xs font-medium text-slate-400 uppercase tracking-wider">真實 CSH2 置業防線</p>
+                  <p className="text-xs font-medium text-slate-400 uppercase tracking-wider">CSH2 統一防守佔比</p>
                   <div className="flex items-baseline gap-2 mt-1.5">
-                    <h2 className={`text-2xl sm:text-3xl font-bold mono ${isCsh2Safe ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {fmtNum(trueCsh2Pct, 2)}%
+                    <h2 className={`text-2xl sm:text-3xl font-bold mono whitespace-nowrap ${csh2TierMeta.text}`}>
+                      {fmtNum(csh2Pct, 2)}%
                     </h2>
-                    <span className="text-xs text-slate-400">/ 目標 ≥ 20.0%</span>
+                    <span className="text-xs text-slate-400 whitespace-nowrap">/ Total NAV</span>
                   </div>
                 </div>
-                <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${isCsh2Safe ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-rose-600 text-white'}`}>
-                  {isCsh2Safe ? '🛡️ 防線穩固' : '⚠️ 低於 20% 底線'}
+                <span className={`px-2 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${csh2TierMeta.badge}`}>
+                  {csh2TierMeta.label}
                 </span>
               </div>
-              <div className="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-xs">
-                <span className="text-slate-400">CSH2 市值: <span className="text-slate-200 mono">{fmtGBP(csh2Value)}</span></span>
-                <span className="text-slate-500" title="扣除 LQQ3 預留掛單子彈後之真實佔比">已剔除 LQQ3 預留現金</span>
+              <div className="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-[11px] gap-2">
+                <span className="text-slate-400 whitespace-nowrap">市值: <span className="text-slate-200 mono">{fmtGBP(csh2Value)}</span></span>
+                <span className="text-slate-400 truncate" title={csh2TierMeta.rule}>{csh2TierMeta.rule}</span>
               </div>
             </div>
 
             {/* KPI 3: 總流動性儲備 */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg relative overflow-hidden">
-              <div className="flex justify-between items-start">
+              <div className="flex justify-between items-start gap-2">
                 <div>
-                  <p className="text-xs font-medium text-slate-400 uppercase tracking-wider">總流動性儲備 (CSH2+現金)</p>
-                  <h2 className="text-2xl sm:text-3xl font-bold text-cyan-400 mono mt-1.5">{fmtGBP(totalLiquidity)}</h2>
+                  <p className="text-xs font-medium text-slate-400 uppercase tracking-wider">總流動性 (CSH2+現金)</p>
+                  <h2 className="text-2xl sm:text-3xl font-bold text-cyan-400 mono mt-1.5 whitespace-nowrap">{fmtGBP(totalLiquidity)}</h2>
                 </div>
-                <span className="px-2 py-1 rounded-lg bg-cyan-950 text-cyan-300 border border-cyan-800/50 text-xs mono font-semibold">
+                <span className="px-2 py-1 rounded-lg bg-cyan-950 text-cyan-300 border border-cyan-800/50 text-xs mono font-semibold whitespace-nowrap">
                   {fmtNum(totalLiquidityPct, 2)}%
                 </span>
               </div>
-              <div className="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-xs">
-                <span className="text-slate-400">自由現金 (Free Cash):</span>
+              <div className="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-xs gap-2">
+                <span className="text-slate-400 whitespace-nowrap">自由現金 (Free Cash):</span>
                 <div className="flex items-center gap-1">
                   <span className="text-slate-400">£</span>
                   <input
                     type="number"
+                    min="0"
                     step="0.01"
                     value={freeCash}
                     onChange={(e) => handleFreeCashChange(e.target.value)}
@@ -1310,33 +2188,60 @@
               </div>
             </div>
 
-            {/* KPI 4: LQQ3 衛星倉專區 */}
+            {/* KPI 4: 雙引擎加速器池 (5.0% 上限) */}
             <div className="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 shadow-lg relative overflow-hidden">
-              <div className="flex justify-between items-start">
+              <div className="flex justify-between items-start gap-2">
                 <div>
-                  <p className="text-xs font-medium text-indigo-300 uppercase tracking-wider">LQQ3 3x納指衛星進攻倉</p>
+                  <p className="text-xs font-medium text-indigo-300 uppercase tracking-wider">雙引擎加速器池 (5%上限)</p>
                   <div className="flex items-baseline gap-2 mt-1.5">
-                    <h2 className="text-2xl sm:text-3xl font-bold text-white mono">
-                      {lqq3Item ? fmtGBP(lqq3Item.mktVal) : "£0.00"}
+                    <h2 className="text-2xl sm:text-3xl font-bold text-white mono whitespace-nowrap">
+                      {fmtGBP(accelTotalVal)}
                     </h2>
-                    {lqq3Item && lqq3Item.position > 0 && (
-                      <span className={`text-xs mono font-bold ${lqq3Item.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                        {lqq3Item.pnl >= 0 ? '+' : ''}{fmtNum(lqq3Item.pnlPct, 2)}%
-                      </span>
-                    )}
+                    <span className="text-xs mono font-semibold text-indigo-300 whitespace-nowrap">
+                      {fmtNum(accelTotalPct, 2)}%
+                    </span>
                   </div>
                 </div>
-                <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                  第 {lqq3DaysHeld} 交易日
+                <span className={`px-2 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${
+                  quantEngine.legacyOpen
+                    ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/40'
+                    : 'bg-slate-800 text-slate-200 border border-slate-700'
+                }`}>
+                  {quantEngine.legacyOpen ? `🔄 過渡 ${quantEngine.lqq3DaysHeld}/30D` : `可用 ${quantEngine.maxAccelShots} 注`}
                 </span>
               </div>
-              <div className="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-xs">
-                <span className="text-slate-400">待命掛單預留: <span className="text-amber-300 mono">{fmtGBP(lqq3ReservedCash)}</span></span>
-                <span className={`mono ${freeCash >= lqq3ReservedCash ? 'text-emerald-400' : 'text-rose-400'}`}>
-                  {freeCash >= lqq3ReservedCash ? `餘裕 +${fmtGBP(freeCash - lqq3ReservedCash)}` : '⚠️ 現金不足覆蓋掛單'}
+              <div className="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-[11px] gap-2">
+                <span className="text-slate-400 whitespace-nowrap">
+                  扣核心買入後 CSH2: <span className={`mono font-bold ${quantEngine.postCoreCsh2Pct >= 20.0 ? 'text-emerald-400' : 'text-amber-400'}`}>{fmtNum(quantEngine.postCoreCsh2Pct, 1)}%</span>
+                </span>
+                <span className="text-slate-400 whitespace-nowrap">
+                  單注 2.5%: <span className="mono text-slate-200">{fmtGBP(quantEngine.singleShotBudgetGbp)}</span>
                 </span>
               </div>
             </div>
+          </div>
+
+          {/* 每日資金優先序摘要條 */}
+          <div className="mb-5 px-4 py-3 rounded-xl bg-slate-900/90 border border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-slate-200 whitespace-nowrap">
+                <i className="fas fa-stream text-emerald-400 mr-1.5"></i>每日資金優先序:
+              </span>
+              <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300 whitespace-nowrap">
+                (1) 止賺/離場回補 <span className="mono text-emerald-400 font-semibold">+{fmtGBP(quantEngine.totalStep1Proceeds)}</span>
+              </span>
+              <i className="fas fa-arrow-right text-slate-600 text-[10px]"></i>
+              <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300 whitespace-nowrap">
+                (2) 核心再平衡買入 <span className="mono text-amber-300 font-semibold">-{fmtGBP(quantEngine.totalCoreBuySpend)}</span>
+              </span>
+              <i className="fas fa-arrow-right text-slate-600 text-[10px]"></i>
+              <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300 whitespace-nowrap">
+                (3) 加速器檢核 (後餘 CSH2 <span className={`mono font-bold ${quantEngine.finalPostTradeCsh2Pct >= 17.5 ? 'text-emerald-400' : 'text-amber-400'}`}>{fmtNum(quantEngine.finalPostTradeCsh2Pct, 1)}%</span>)
+              </span>
+            </div>
+            <span className="text-[11px] text-slate-400 whitespace-nowrap">
+              T+1 倫敦 14:30–16:00 GMT 限價單執行（嚴禁預掛 GTC 買入網格）
+            </span>
           </div>
 
           {/* 導航分頁 Tabs */}
@@ -1344,7 +2249,7 @@
             <div className="flex flex-wrap gap-2">
               <button
                 onClick={() => setActiveTab('summary')}
-                className={`px-4 py-2 rounded-xl text-sm font-medium transition flex items-center gap-2 ${
+                className={`px-4 py-2 rounded-xl text-sm font-medium transition flex items-center gap-2 whitespace-nowrap ${
                   activeTab === 'summary'
                     ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-950'
                     : 'bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800'
@@ -1354,22 +2259,22 @@
               </button>
 
               <button
-                onClick={() => setActiveTab('lqq3')}
-                className={`px-4 py-2 rounded-xl text-sm font-medium transition flex items-center gap-2 ${
-                  activeTab === 'lqq3'
+                onClick={() => setActiveTab('accelerator')}
+                className={`px-4 py-2 rounded-xl text-sm font-medium transition flex items-center gap-2 whitespace-nowrap ${
+                  activeTab === 'accelerator'
                     ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-950'
                     : 'bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800'
                 }`}
               >
-                <i className="fas fa-rocket"></i> LQQ3 獨立衛星戰術艙
+                <i className="fas fa-rocket"></i> 雙引擎加速器池 (LQQ3 + CRUD)
                 <span className="text-[10px] bg-indigo-950 text-indigo-200 px-1.5 py-0.5 rounded-full border border-indigo-400/30">
-                  {lqq3DaysHeld}D
+                  {quantEngine.legacyOpen ? `過渡 ${quantEngine.lqq3DaysHeld}D` : '2.5%+2.5%'}
                 </span>
               </button>
 
               <button
                 onClick={() => setActiveTab('import')}
-                className={`px-4 py-2 rounded-xl text-sm font-medium transition flex items-center gap-2 ${
+                className={`px-4 py-2 rounded-xl text-sm font-medium transition flex items-center gap-2 whitespace-nowrap ${
                   activeTab === 'import'
                     ? 'bg-cyan-600 text-white shadow-lg shadow-cyan-950'
                     : 'bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800'
@@ -1380,379 +2285,679 @@
             </div>
 
             {activeTab === 'summary' && (
-              <div className="flex items-center gap-2 text-xs bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-800">
-                <span className="text-slate-400">最低調倉金額門檻:</span>
-                <span className="text-slate-300 font-bold">£</span>
-                <input
-                  type="number"
-                  step="50"
-                  value={rebalanceThreshold}
-                  onChange={(e) => setRebalanceThreshold(Number(e.target.value) || 0)}
-                  className="w-16 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-center mono text-emerald-400 font-bold"
-                />
+              <div className="flex flex-wrap items-center gap-2 text-[11px] bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-800">
+                <span className="text-slate-400 whitespace-nowrap">階梯門檻:</span>
+                <span className={`px-1.5 py-0.5 rounded font-semibold whitespace-nowrap ${quantEngine.effectiveLadderTier === 'NORMAL' ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-500'}`}>
+                  ≥17.5%: RSI&lt;15 &amp; -£200
+                </span>
+                <span className={`px-1.5 py-0.5 rounded font-semibold whitespace-nowrap ${quantEngine.effectiveLadderTier === 'TIGHTENED' ? 'bg-amber-500/20 text-amber-300' : 'text-slate-500'}`}>
+                  15–17.5%: RSI&lt;5 &amp; -£300
+                </span>
+                <span className={`px-1.5 py-0.5 rounded font-semibold whitespace-nowrap ${quantEngine.effectiveLadderTier === 'CIRCUIT_BREAKER' ? 'bg-rose-600 text-white' : 'text-slate-500'}`}>
+                  &lt;15%: 全面停買
+                </span>
               </div>
             )}
           </div>
 
           {/* =========================================================
-              分頁 1: 主資產配置矩陣 (Summary Table)
+              分頁 1: 主資產配置矩陣 (Summary Table) + 板塊盾牌三層鎖面板
              ========================================================= */}
           {activeTab === 'summary' && (
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl overflow-hidden">
-              <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <i className="fas fa-layer-group text-emerald-400"></i> 全天候自動導航持倉與量化訊號
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    提示：直接點擊表格中的 <span className="text-slate-200 underline decoration-dotted">股數 (Position)</span> 或 <span className="text-slate-200 underline decoration-dotted">最新價格 (£)</span> 即可行內修改並即時重算。
-                  </p>
+            <div className="space-y-6">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl overflow-hidden">
+                <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                  <div>
+                    <h3 className="text-base font-bold text-white flex items-center gap-2">
+                      <i className="fas fa-layer-group text-emerald-400"></i> v3.0 全天候配置矩陣與 T-1 量化訊號
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      點擊 <span className="text-slate-200 underline decoration-dotted">股數</span> 或 <span className="text-slate-200 underline decoration-dotted">最新價格 (£)</span> 可行內修改（已禁止 ≤ 0 價格）；核心止賺門檻：超重 ≥+1% 且 RSI&gt;85 或硬超重 ≥+2%（≥£200）。
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-[11px]">
+                    <span className="px-2 py-1 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-700/40 whitespace-nowrap">
+                      買入: RSI(2) &lt; {quantEngine.buyRsiThreshold} &amp; 缺口 ≥ £{quantEngine.buyMinGapGbp}
+                    </span>
+                    <span className="px-2 py-1 rounded bg-rose-950/80 text-rose-300 border border-rose-700/40 whitespace-nowrap">
+                      止賺: +1%&amp;RSI&gt;85 或 ≥+2%
+                    </span>
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-2 text-[11px]">
-                  <span className="px-2 py-1 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-700/40">RSI(2) &lt; 15 = 短線超賣買入區</span>
-                  <span className="px-2 py-1 rounded bg-rose-950/80 text-rose-300 border border-rose-700/40">RSI(2) &gt; 85 = 短線過熱止賺區</span>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-950/95 text-slate-400 text-[11px] uppercase tracking-wider border-b border-slate-800">
+                        <th className="py-3.5 px-3 sm:px-4 font-semibold sticky left-0 z-20 bg-slate-950 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.6)]">代號 / 名稱</th>
+                        <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">持倉股數</th>
+                        <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">平均成本 (£)</th>
+                        <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">最新收市 (£)</th>
+                        <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">當前市值 (£)</th>
+                        <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">實際 / 目標</th>
+                        <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">金額缺口 (£)</th>
+                        <th className="py-3.5 px-3 text-center font-semibold whitespace-nowrap">RSI(2) / RSI(14)</th>
+                        <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">MA200 / DD20</th>
+                        <th className="py-3.5 px-4 font-semibold whitespace-nowrap">量化執行訊號</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70 text-sm">
+                      {quantEngine.rows.map((row) => {
+                        const isAccel = ACCELERATOR_TICKERS.includes(row.ticker);
+                        const isShield = SECTOR_SHIELD_TICKERS.includes(row.ticker);
+                        const isUnder = !isAccel && row.ticker !== 'CSH2' && row.difference <= -quantEngine.buyMinGapGbp;
+                        const isOver = !isAccel && row.ticker !== 'CSH2' && row.difference >= 200 && (row.overweightPct >= 1.0);
+                        const isRsiOversold = row.ticker !== 'CSH2' && row.rsi2 < (row.ticker === 'CRUD' ? 10 : 15);
+                        const isRsiOverbought = row.ticker !== 'CSH2' && row.rsi2 > 85;
+                        const belowMa200 = row.ma200 !== null && row.ma200 > 0 && row.price < row.ma200;
+
+                        return (
+                          <tr key={row.ticker} className="group hover:bg-slate-800/40 transition">
+                            <td className="py-3.5 px-3 sm:px-4 sticky left-0 z-10 bg-slate-900 group-hover:bg-slate-800 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.6)] max-w-[155px] sm:max-w-none">
+                              <div className="flex items-center gap-2">
+                                <span className={`font-bold mono px-2 py-0.5 rounded text-xs shrink-0 ${
+                                  row.category === 'defensive' ? 'bg-emerald-500/20 text-emerald-300' :
+                                  row.category === 'accelerator' ? 'bg-indigo-500/20 text-indigo-300' :
+                                  row.category === 'shield' ? 'bg-cyan-500/20 text-cyan-300' :
+                                  row.category === 'hedge' ? 'bg-amber-500/20 text-amber-300' :
+                                  'bg-slate-800 text-slate-200'
+                                }`}>
+                                  {row.ticker}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="font-medium text-slate-100 text-xs sm:text-sm truncate sm:whitespace-normal flex items-center gap-1.5">
+                                    <span className="truncate">{row.name}</span>
+                                    {isShield && <span className="hidden md:inline text-[10px] px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-700/50 whitespace-nowrap">盾牌</span>}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 hidden sm:block">{row.note}</div>
+                                </div>
+                              </div>
+                            </td>
+
+                            <td className="py-3.5 px-3 text-right mono whitespace-nowrap">
+                              {editingTicker === `${row.ticker}-pos` ? (
+                                <input
+                                  type="number"
+                                  min="0"
+                                  autoFocus
+                                  defaultValue={row.position}
+                                  onBlur={(e) => { handleCellEdit(row.ticker, 'position', e.target.value); setEditingTicker(null); }}
+                                  onKeyDown={(e) => { if (e.key === 'Enter') { handleCellEdit(row.ticker, 'position', e.target.value); setEditingTicker(null); } }}
+                                  className="w-20 bg-slate-950 border border-emerald-500 rounded px-1.5 py-0.5 text-right text-white"
+                                />
+                              ) : (
+                                <span
+                                  onClick={() => setEditingTicker(`${row.ticker}-pos`)}
+                                  className="cursor-pointer hover:text-emerald-400 border-b border-dashed border-slate-600 pb-0.5"
+                                  title="點擊修改股數"
+                                >
+                                  {fmtNum(row.position, 0)}
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-3.5 px-3 text-right mono text-xs text-slate-400 whitespace-nowrap">
+                              {row.avgPrice > 0 ? fmtNum(row.avgPrice, row.avgPrice < 10 ? 4 : 2) : '-'}
+                            </td>
+
+                            <td className="py-3.5 px-3 text-right mono whitespace-nowrap">
+                              {editingTicker === `${row.ticker}-price` ? (
+                                <input
+                                  type="number"
+                                  min="0.0001"
+                                  step="0.0001"
+                                  autoFocus
+                                  defaultValue={row.price}
+                                  onBlur={(e) => { handleCellEdit(row.ticker, 'price', e.target.value); setEditingTicker(null); }}
+                                  onKeyDown={(e) => { if (e.key === 'Enter') { handleCellEdit(row.ticker, 'price', e.target.value); setEditingTicker(null); } }}
+                                  className="w-24 bg-slate-950 border border-emerald-500 rounded px-1.5 py-0.5 text-right text-white"
+                                />
+                              ) : (
+                                <span
+                                  onClick={() => setEditingTicker(`${row.ticker}-price`)}
+                                  className="cursor-pointer hover:text-emerald-400 border-b border-dashed border-slate-600 pb-0.5"
+                                  title="點擊修改價格（須 > 0）"
+                                >
+                                  {fmtNum(row.price, row.price < 10 ? 4 : 2)}
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-3.5 px-3 text-right mono font-semibold text-white whitespace-nowrap">
+                              <div>{fmtGBP(row.mktVal)}</div>
+                              {row.position > 0 && (
+                                <div className={`text-[10px] ${row.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                  {row.pnl >= 0 ? '+' : ''}{fmtNum(row.pnlPct, 1)}%
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-3.5 px-3 text-right mono text-xs whitespace-nowrap">
+                              <span className="text-slate-100 font-semibold">{fmtNum(row.currentWeight, 1)}%</span>
+                              {isAccel ? (
+                                <span className="text-indigo-400"> / 上限2.5%</span>
+                              ) : (
+                                <span className="text-slate-500"> / {fmtNum(row.targetPct, 0)}%</span>
+                              )}
+                              {!isAccel && row.ticker !== 'CSH2' && (
+                                <div className={`text-[10px] ${row.overweightPct >= 1.0 ? 'text-rose-400' : row.overweightPct <= -1.0 ? 'text-amber-400' : 'text-slate-500'}`}>
+                                  {row.overweightPct >= 0 ? '+' : ''}{fmtNum(row.overweightPct, 1)}%
+                                </div>
+                              )}
+                            </td>
+
+                            <td className={`py-3.5 px-3 text-right mono font-semibold text-xs whitespace-nowrap ${
+                              isAccel ? 'text-indigo-300' :
+                              isUnder ? 'text-amber-400' :
+                              isOver ? 'text-cyan-400' : 'text-slate-400'
+                            }`}>
+                              {isAccel
+                                ? `單注 ${fmtGBP(quantEngine.singleShotBudgetGbp)}`
+                                : `${row.difference >= 0 ? '+' : ''}${fmtGBP(row.difference)}`}
+                            </td>
+
+                            <td className="py-3.5 px-3 text-center mono text-xs whitespace-nowrap">
+                              <span className={`px-2 py-0.5 rounded font-bold ${
+                                isRsiOversold ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' :
+                                isRsiOverbought ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40' :
+                                'text-slate-300'
+                              }`}>
+                                {fmtNum(row.rsi2, 1)}
+                              </span>
+                              <span className="text-slate-500 ml-1">/ {fmtNum(row.rsi14, 0)}</span>
+                            </td>
+
+                            <td className="py-3.5 px-3 text-right mono text-[11px] whitespace-nowrap" title={`MA4: £${fmtNum(row.ma4, 2)} | MA30: £${fmtNum(row.ma30, 2)}`}>
+                              <div className={row.ma200 !== null ? (belowMa200 ? 'text-rose-300' : 'text-emerald-300') : 'text-slate-500'}>
+                                {row.ma200 !== null ? `${belowMa200 ? '▼' : '▲'} £${fmtNum(row.ma200, row.ma200 < 10 ? 3 : 2)}` : 'MA200 待同步'}
+                              </div>
+                              <div className={row.dd20Pct !== null && row.dd20Pct <= -10 ? 'text-amber-300 font-semibold' : 'text-slate-500'}>
+                                {row.dd20Pct !== null ? `DD20 ${fmtNum(row.dd20Pct, 1)}%` : `MA30 £${fmtNum(row.ma30, 2)}`}
+                              </div>
+                            </td>
+
+                            <td className="py-3.5 px-4 pr-6 whitespace-nowrap">
+                              <span className={`inline-block px-2.5 py-1 rounded-lg text-xs whitespace-nowrap ${row.signal.color}`}>
+                                {row.signal.label}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+
+                      {/* 自由現金總結行 */}
+                      <tr className="bg-slate-950/80 font-medium border-t-2 border-slate-800">
+                        <td className="py-3.5 px-3 sm:px-4 sticky left-0 z-10 bg-slate-950 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.6)] max-w-[155px] sm:max-w-none">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold mono px-2 py-0.5 rounded text-xs bg-cyan-500/20 text-cyan-300 shrink-0">CASH</span>
+                            <div className="min-w-0">
+                              <div className="text-slate-200 text-xs sm:text-sm truncate sm:whitespace-normal">IBUK 帳戶自由現金 (Free Cash GBP)</div>
+                              <div className="text-[11px] text-slate-500 hidden sm:block">無閒置預留網格 • 閒置加速器資金全部停泊於 CSH2 收息</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td colSpan="3" className="py-3.5 px-3 text-right text-xs text-slate-400 whitespace-nowrap">直接於頂部 KPI 卡可編輯</td>
+                        <td className="py-3.5 px-3 text-right mono font-bold text-cyan-400 whitespace-nowrap">{fmtGBP(freeCash)}</td>
+                        <td className="py-3.5 px-3 text-right mono text-xs text-cyan-300 whitespace-nowrap">
+                          {fmtNum((freeCash / Math.max(1, totalNAV)) * 100, 2)}%
+                        </td>
+                        <td colSpan="4" className="py-3.5 px-4 text-xs text-slate-400 whitespace-nowrap">
+                          總資產合計 Total NAV (100.0%): <span className="text-white font-bold mono ml-1">{fmtGBP(totalNAV)}</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-950/95 text-slate-400 text-[11px] uppercase tracking-wider border-b border-slate-800">
-                      <th className="py-3.5 px-3 sm:px-4 font-semibold sticky left-0 z-20 bg-slate-950 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.6)]">代號 / 名稱</th>
-                      <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">持倉股數</th>
-                      <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">平均成本 (£)</th>
-                      <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">最新價格 (£)</th>
-                      <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">當前市值 (£)</th>
-                      <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">實際 / 目標</th>
-                      <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">金額缺口 (£)</th>
-                      <th className="py-3.5 px-3 text-center font-semibold whitespace-nowrap">RSI(2) / RSI(14)</th>
-                      <th className="py-3.5 px-3 text-right font-semibold whitespace-nowrap">MA4 / MA30 (£)</th>
-                      <th className="py-3.5 px-4 font-semibold whitespace-nowrap">量化執行訊號</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/70 text-sm">
-                    {summaryTableData.map((row) => {
-                      const isUnder = row.difference < -rebalanceThreshold && row.ticker !== 'CRUD' && row.ticker !== 'LQQ3';
-                      const isOver = row.difference > rebalanceThreshold && row.ticker !== 'CRUD' && row.ticker !== 'LQQ3';
-                      const isRsiOversold = row.rsi2 < 15 && row.ticker !== 'CSH2' && row.ticker !== 'CRUD';
-                      const isRsiOverbought = row.rsi2 > 85 && row.ticker !== 'CSH2' && row.ticker !== 'CRUD';
+              {/* 板塊盾牌三層防接飛刀鎖控制面板 (僅限 XWHS, XWUS, XWES) */}
+              <div className="bg-slate-900 border border-cyan-500/30 rounded-2xl p-5 shadow-xl">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-4 border-b border-slate-800">
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                      <i className="fas fa-shield-virus text-cyan-400"></i> 板塊盾牌三層防接飛刀鎖 (Sector Shield Lock — 僅限 XWHS / XWUS / XWES)
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Layer 1：機械買入後 10 交易日冷卻 ｜ Layer 2：收市價 &lt; 85% MA200 深熊熔斷（須人工審核）｜ Layer 3：MA200 以下最多買 2 次（收復 MA200 自動歸零）
+                    </p>
+                  </div>
+                </div>
 
-                      return (
-                        <tr key={row.ticker} className={`group hover:bg-slate-800/40 transition ${row.ticker === 'CRUD' ? 'opacity-50' : ''}`}>
-                          <td className="py-3.5 px-3 sm:px-4 sticky left-0 z-10 bg-slate-900 group-hover:bg-slate-800 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.6)] max-w-[140px] sm:max-w-none">
-                            <div className="flex items-center gap-2">
-                              <span className={`font-bold mono px-2 py-0.5 rounded text-xs shrink-0 ${
-                                row.category === 'defensive' ? 'bg-emerald-500/20 text-emerald-300' :
-                                row.category === 'satellite' ? 'bg-indigo-500/20 text-indigo-300' :
-                                row.category === 'hedge' ? 'bg-amber-500/20 text-amber-300' :
-                                row.category === 'closed' ? 'bg-slate-800 text-slate-500' :
-                                'bg-slate-800 text-slate-200'
-                              }`}>
-                                {row.ticker}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="font-medium text-slate-100 text-xs sm:text-sm truncate sm:whitespace-normal">{row.name}</div>
-                                <div className="text-[11px] text-slate-500 hidden sm:block">{row.note}</div>
-                              </div>
-                            </div>
-                          </td>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
+                  {SECTOR_SHIELD_TICKERS.map(ticker => {
+                    const row = quantEngine.rows.find(r => r.ticker === ticker);
+                    const st = sectorShieldState[ticker] || { lastBuyDate: '', belowMa200Buys: 0 };
+                    const sh = quantEngine.shieldStatusMap[ticker] || {};
 
-                          <td className="py-3.5 px-3 text-right mono">
-                            {editingTicker === `${row.ticker}-pos` ? (
-                              <input
-                                type="number"
-                                autoFocus
-                                defaultValue={row.position}
-                                onBlur={(e) => { handleCellEdit(row.ticker, 'position', e.target.value); setEditingTicker(null); }}
-                                onKeyDown={(e) => { if (e.key === 'Enter') { handleCellEdit(row.ticker, 'position', e.target.value); setEditingTicker(null); } }}
-                                className="w-20 bg-slate-950 border border-emerald-500 rounded px-1.5 py-0.5 text-right text-white"
-                              />
-                            ) : (
-                              <span
-                                onClick={() => setEditingTicker(`${row.ticker}-pos`)}
-                                className="cursor-pointer hover:text-emerald-400 border-b border-dashed border-slate-600 pb-0.5"
-                                title="點擊修改股數"
-                              >
-                                {fmtNum(row.position, 0)}
-                              </span>
-                            )}
-                          </td>
-
-                          <td className="py-3.5 px-3 text-right mono text-xs text-slate-400">
-                            {row.avgPrice > 0 ? fmtNum(row.avgPrice, 2) : '-'}
-                          </td>
-
-                          <td className="py-3.5 px-3 text-right mono">
-                            {editingTicker === `${row.ticker}-price` ? (
-                              <input
-                                type="number"
-                                step="0.0001"
-                                autoFocus
-                                defaultValue={row.price}
-                                onBlur={(e) => { handleCellEdit(row.ticker, 'price', e.target.value); setEditingTicker(null); }}
-                                onKeyDown={(e) => { if (e.key === 'Enter') { handleCellEdit(row.ticker, 'price', e.target.value); setEditingTicker(null); } }}
-                                className="w-24 bg-slate-950 border border-emerald-500 rounded px-1.5 py-0.5 text-right text-white"
-                              />
-                            ) : (
-                              <span
-                                onClick={() => setEditingTicker(`${row.ticker}-price`)}
-                                className="cursor-pointer hover:text-emerald-400 border-b border-dashed border-slate-600 pb-0.5"
-                                title="點擊修改最新價"
-                              >
-                                {fmtNum(row.price, row.price < 10 ? 4 : 2)}
-                              </span>
-                            )}
-                          </td>
-
-                          <td className="py-3.5 px-3 text-right mono font-semibold text-white">
-                            <div>{fmtGBP(row.mktVal)}</div>
-                            {row.position > 0 && (
-                              <div className={`text-[10px] ${row.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                                {row.pnl >= 0 ? '+' : ''}{fmtNum(row.pnlPct, 1)}%
-                              </div>
-                            )}
-                          </td>
-
-                          <td className="py-3.5 px-3 text-right mono text-xs whitespace-nowrap">
-                            <span className="text-slate-100 font-semibold">{fmtNum(row.currentWeight, 1)}%</span>
-                            <span className="text-slate-500"> / {fmtNum(row.targetPct, 0)}%</span>
-                          </td>
-
-                          <td className={`py-3.5 px-3 text-right mono font-semibold text-xs whitespace-nowrap ${
-                            row.ticker === 'LQQ3' || row.ticker === 'CRUD' ? 'text-slate-500' :
-                            isUnder ? 'text-amber-400' :
-                            isOver ? 'text-cyan-400' : 'text-slate-400'
+                    return (
+                      <div key={ticker} className={`rounded-xl p-4 border space-y-3 ${
+                        sh.isDeepBear ? 'bg-rose-950/30 border-rose-500/60' :
+                        sh.lockReason ? 'bg-amber-950/20 border-amber-500/40' :
+                        'bg-slate-950/80 border-slate-800'
+                      }`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold mono px-2 py-0.5 rounded text-xs bg-cyan-500/20 text-cyan-300">{ticker}</span>
+                            <span className="text-xs text-slate-300 truncate">{row?.name.split(' (')[0]}</span>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${
+                            sh.isDeepBear ? 'bg-rose-600 text-white' :
+                            sh.isCooldownLocked ? 'bg-cyan-900 text-cyan-200 border border-cyan-500/40' :
+                            sh.isMax2Locked ? 'bg-amber-600 text-white' :
+                            'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                           }`}>
-                            {row.ticker === 'LQQ3' ? '獨立倉' :
-                             row.ticker === 'CRUD' ? '£0.00' :
-                             `${row.difference >= 0 ? '+' : ''}${fmtGBP(row.difference)}`}
-                          </td>
+                            {sh.isDeepBear ? '🛑 深熊熔斷' :
+                             sh.isCooldownLocked ? `❄️ 冷卻餘 ${sh.cooldownRem}D` :
+                             sh.isMax2Locked ? '🔒 已滿2次' : '✅ 正常解鎖'}
+                          </span>
+                        </div>
 
-                          <td className="py-3.5 px-3 text-center mono text-xs whitespace-nowrap">
-                            <span className={`px-2 py-0.5 rounded font-bold ${
-                              isRsiOversold ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' :
-                              isRsiOverbought ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40' :
-                              'text-slate-300'
-                            }`}>
-                              {fmtNum(row.rsi2, 1)}
-                            </span>
-                            <span className="text-slate-500 ml-1">/ {fmtNum(row.rsi14, 0)}</span>
-                          </td>
-
-                          <td className="py-3.5 px-3 text-right mono text-[11px] text-slate-400 whitespace-nowrap">
-                            <div>{fmtNum(row.ma4, 2)}</div>
-                            <div className="text-slate-500">{fmtNum(row.ma30, 2)}</div>
-                          </td>
-
-                          <td className="py-3.5 px-4 pr-6 whitespace-nowrap">
-                            <span className={`inline-block px-2.5 py-1 rounded-lg text-xs whitespace-nowrap ${row.signal.color}`}>
-                              {row.signal.label}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-
-                    {/* 自由現金總結行 */}
-                    <tr className="bg-slate-950/80 font-medium border-t-2 border-slate-800">
-                      <td className="py-3.5 px-3 sm:px-4 sticky left-0 z-10 bg-slate-950 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.6)] max-w-[140px] sm:max-w-none">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold mono px-2 py-0.5 rounded text-xs bg-cyan-500/20 text-cyan-300 shrink-0">CASH</span>
-                          <div className="min-w-0">
-                            <div className="text-slate-200 text-xs sm:text-sm truncate sm:whitespace-normal">IBUK 帳戶自由現金 (Free Cash GBP)</div>
-                            <div className="text-[11px] text-slate-500 hidden sm:block">預留覆蓋 LQQ3 第三注 £1,701.00，剩餘約 {fmtGBP(freeCash - lqq3ReservedCash)} 可供低吸</div>
+                        <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-900/90 rounded-lg p-2.5 border border-slate-800">
+                          <div>
+                            <div className="text-slate-500">收市價 / MA200</div>
+                            <div className="mono font-semibold text-slate-200 whitespace-nowrap">
+                              £{fmtNum(row?.price, 2)} / {sh.hasMa200 ? `£${fmtNum(sh.ma200, 2)}` : '待同步'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-slate-500">深熊底線 (85% MA200)</div>
+                            <div className={`mono font-semibold whitespace-nowrap ${sh.isDeepBear ? 'text-rose-400' : 'text-slate-300'}`}>
+                              {sh.deepBearLine ? `£${fmtNum(sh.deepBearLine, 2)}` : '待同步'}
+                            </div>
                           </div>
                         </div>
-                      </td>
-                      <td colSpan="3" className="py-3.5 px-3 text-right text-xs text-slate-400 whitespace-nowrap">直接於頂部 KPI 卡可編輯</td>
-                      <td className="py-3.5 px-3 text-right mono font-bold text-cyan-400 whitespace-nowrap">{fmtGBP(freeCash)}</td>
-                      <td className="py-3.5 px-3 text-right mono text-xs text-cyan-300 whitespace-nowrap">
-                        {fmtNum((freeCash / Math.max(1, totalNAV)) * 100, 2)}%
-                      </td>
-                      <td colSpan="4" className="py-3.5 px-4 text-xs text-slate-400 whitespace-nowrap">
-                        總資產合計 Total NAV: <span className="text-white font-bold mono ml-1">{fmtGBP(totalNAV)}</span>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+
+                        <div className="space-y-2 text-xs">
+                          <div>
+                            <label className="block text-[11px] text-slate-400 mb-1">最近機械買入日期 (10 交易日冷卻)</label>
+                            <div className="flex gap-1.5">
+                              <input
+                                type="date"
+                                value={st.lastBuyDate || ''}
+                                onChange={(e) => updateSectorShield(ticker, { lastBuyDate: e.target.value })}
+                                className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs mono text-white focus:border-cyan-500 focus:outline-none"
+                              />
+                              <button
+                                onClick={() => recordShieldBuyToday(ticker)}
+                                className="px-2 py-1.5 rounded-lg bg-cyan-900/60 hover:bg-cyan-800 text-cyan-200 border border-cyan-600/40 text-[11px] font-medium whitespace-nowrap"
+                                title="記錄今日執行一次機械買入"
+                              >
+                                今日買入
+                              </button>
+                              {st.lastBuyDate && (
+                                <button
+                                  onClick={() => updateSectorShield(ticker, { lastBuyDate: '' })}
+                                  className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 text-[11px]"
+                                  title="清除日期"
+                                >
+                                  <i className="fas fa-times"></i>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <div>
+                              <div className="text-[11px] text-slate-400">MA200 下已買次數 (上限 2)</div>
+                              <div className="text-[10px] text-slate-500">
+                                {sh.hasMa200 && !sh.isBelowMa200 ? '現價 ≥ MA200（自動歸零保護）' : '低於 MA200 時累計上限 2 次'}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              {[0, 1, 2].map(cnt => (
+                                <button
+                                  key={cnt}
+                                  onClick={() => updateSectorShield(ticker, { belowMa200Buys: cnt })}
+                                  className={`w-7 h-7 rounded-lg text-xs font-bold mono border transition ${
+                                    (st.belowMa200Buys || 0) === cnt
+                                      ? cnt >= 2 ? 'bg-amber-600 text-white border-amber-400' : 'bg-cyan-600 text-white border-cyan-400'
+                                      : 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
+                                  }`}
+                                >
+                                  {cnt}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
 
           {/* =========================================================
-              分頁 2: LQQ3 獨立衛星戰術艙
+              分頁 2: 雙引擎加速器池 (Dual-Engine Accelerator Pool: LQQ3 + CRUD)
              ========================================================= */}
-          {activeTab === 'lqq3' && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="lg:col-span-1 bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 shadow-xl space-y-5">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                  <h3 className="font-bold text-white flex items-center gap-2">
-                    <i className="fas fa-stopwatch text-indigo-400"></i> 槓桿戰術參數與時間止損
-                  </h3>
-                  <span className="text-xs bg-indigo-950 text-indigo-300 px-2 py-0.5 rounded border border-indigo-500/30">
-                    3x 每日槓桿風控
+          {activeTab === 'accelerator' && (
+            <div className="space-y-6">
+              {/* 每日資金優先序 & Post-Core CSH2 >= 17.5% 閘門模擬器 */}
+              <div className="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 shadow-xl">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-800 pb-4">
+                  <div>
+                    <h3 className="font-bold text-white flex items-center gap-2">
+                      <i className="fas fa-bolt text-amber-400"></i> 雙引擎加速器池 (5.0% 總上限 = 2.5% LQQ3 + 2.5% CRUD • 單注制)
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      嚴格隔離核心再平衡 • 閒置資金全數停泊於 CSH2 收息 • 嚴禁預掛 GTC 買入網格、嚴禁加倉攤平 • 離場資金 100% 立即回撥 CSH2
+                    </p>
+                  </div>
+                  <span className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap ${
+                    quantEngine.maxAccelShots >= 2 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' :
+                    quantEngine.maxAccelShots === 1 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' :
+                    'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                  }`}>
+                    {quantEngine.maxAccelShots >= 2 ? '✅ 閘門全開 (可開 2 注 • ≥22.5%)' :
+                     quantEngine.maxAccelShots === 1 ? '⚠️ 僅可開 1 注 (20.0–22.4% • 雙觸發優先 CRUD)' :
+                     '🚫 加速器閘門關閉 (扣核心後 CSH2 < 20.0%)'}
                   </span>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1.5">首筆進場成交日期 (Day 0)</label>
-                  <input
-                    type="date"
-                    value={lqq3Config.buyDate}
-                    onChange={(e) => setLqq3Config({ ...lqq3Config, buyDate: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white mono focus:border-indigo-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1.5">時間止損上限 (Time-Stop 交易日・v2.0 預設 15 日)</label>
-                  <div className="grid grid-cols-4 gap-2">
-                    {[15, 20, 30, 45].map(days => (
-                      <button
-                        key={days}
-                        onClick={() => setLqq3Config({ ...lqq3Config, targetHoldDays: days })}
-                        className={`py-2 rounded-xl text-xs font-bold mono transition border ${
-                          lqq3Config.targetHoldDays === days
-                            ? 'bg-indigo-600 text-white border-indigo-400'
-                            : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
-                        }`}
-                      >
-                        {days} 日
-                      </button>
-                    ))}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4 text-xs">
+                  <div className="bg-slate-950 rounded-xl p-3.5 border border-slate-800">
+                    <div className="text-slate-400">Step 1: 止賺/離場回補 CSH2</div>
+                    <div className="text-lg font-bold mono text-emerald-400 mt-1">+{fmtGBP(quantEngine.totalStep1Proceeds)}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">回補後 CSH2: {fmtNum(quantEngine.csh2PctAfterStep1, 2)}%</div>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1.5">
-                    從第一注成交日起自動扣除星期六、日計算交易日。目前已持有 <span className={`font-bold ${lqq3DaysHeld >= (lqq3Config.targetHoldDays || 15) ? 'text-amber-400' : 'text-indigo-300'}`}>{lqq3DaysHeld}</span> / {lqq3Config.targetHoldDays || 15} 個交易日
-                    {lqq3DaysHeld >= (lqq3Config.targetHoldDays || 15) && <span className="text-amber-400 font-semibold">（⚠️ 達時間止損，建議減半倉避開 3x 損耗）</span>}。
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 pt-2">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">目標止賺幅度 (%)</label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={lqq3Config.takeProfitPct}
-                      onChange={(e) => setLqq3Config({ ...lqq3Config, takeProfitPct: Number(e.target.value) })}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-emerald-400 font-bold mono"
-                    />
+                  <div className="bg-slate-950 rounded-xl p-3.5 border border-slate-800">
+                    <div className="text-slate-400">Step 2: 扣除同日核心買入</div>
+                    <div className="text-lg font-bold mono text-amber-300 mt-1">-{fmtGBP(quantEngine.totalCoreBuySpend)}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">核心買入優先於加速器</div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">價格止損底線 (£)</label>
-                    <input
-                      type="number"
-                      step="1"
-                      value={lqq3Config.hardStopPriceGbp ?? 162}
-                      onChange={(e) => setLqq3Config({ ...lqq3Config, hardStopPriceGbp: Number(e.target.value) })}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-rose-400 font-bold mono"
-                    />
+                  <div className="bg-slate-950 rounded-xl p-3.5 border border-slate-800">
+                    <div className="text-slate-400">Step 3: 扣核心後 CSH2 %</div>
+                    <div className={`text-lg font-bold mono mt-1 ${quantEngine.postCoreCsh2Pct >= 20.0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {fmtNum(quantEngine.postCoreCsh2Pct, 2)}%
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">每注 2.5% 須留 ≥17.5% 買後防線</div>
                   </div>
-                </div>
-
-                <div className="bg-slate-950 rounded-xl p-4 border border-slate-800 space-y-2 text-xs">
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-400">現有 LQQ3 持倉：</span>
-                    <span className="text-white font-bold mono whitespace-nowrap">{lqq3Item ? lqq3Item.position : 0} / 21 股 @ {lqq3Item ? fmtGBP(lqq3Item.avgPrice) : '£0'}</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-400">現價 / 止賺目標 (+{lqq3Config.takeProfitPct}%)：</span>
-                    <span className="text-emerald-400 font-bold mono whitespace-nowrap">
-                      {lqq3Item ? fmtGBP(lqq3Item.price) : '£0'} / {lqq3Item && lqq3Item.avgPrice > 0 ? fmtGBP(lqq3Item.avgPrice * (1 + lqq3Config.takeProfitPct / 100)) : '£0'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-400">價格止損底線：</span>
-                    <span className={`font-bold mono whitespace-nowrap ${lqq3Item && lqq3Item.price < (lqq3Config.hardStopPriceGbp ?? 162) ? 'text-rose-400 animate-pulse' : 'text-rose-400'}`}>
-                      {fmtGBP(lqq3Config.hardStopPriceGbp ?? 162)} ({Math.round((lqq3Config.hardStopPriceGbp ?? 162) * 100).toLocaleString()} GBp)
-                    </span>
-                  </div>
-                  <div className="pt-2 border-t border-slate-800/80 text-[11px] text-slate-400 leading-relaxed">
-                    <div>• <span className="text-emerald-300">止賺</span>：回報 ≥ +{lqq3Config.takeProfitPct}% 或 VNRT 日線 RSI(2) &gt; 85 → 沽半倉、移止損至平手、利潤撥入 CSH2</div>
-                    <div>• <span className="text-rose-300">紀律</span>：上限 21 股，嚴禁動用 CSH2 20% 置業防線資金補第四注</div>
+                  <div className="bg-slate-950 rounded-xl p-3.5 border border-slate-800">
+                    <div className="text-slate-400">單注預算 (2.5% Total NAV)</div>
+                    <div className="text-lg font-bold mono text-indigo-300 mt-1">{fmtGBP(quantEngine.singleShotBudgetGbp)}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">同日雙觸發優先序：CRUD &gt; LQQ3</div>
                   </div>
                 </div>
               </div>
 
-              <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl flex flex-col justify-between">
-                <div>
-                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-slate-800 pb-3 mb-4">
-                    <div>
-                      <h3 className="font-bold text-white flex items-center gap-2">
-                        <i className="fas fa-chess-knight text-amber-400"></i> 三段式網格掛單與子彈管理 (3-Tranche Grid)
+              {/* Legacy Transition Clause 面板 (2026-12-01 更新) */}
+              <div className={`rounded-2xl p-5 border shadow-xl ${
+                accelConfig.legacyLqq3Active
+                  ? 'bg-indigo-950/35 border-indigo-500/50'
+                  : 'bg-slate-900 border-slate-800'
+              }`}>
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-bold text-white flex items-center gap-2 text-sm sm:text-base">
+                        <i className="fas fa-exchange-alt text-indigo-400"></i> Legacy Transition 過渡條款 (2026-11-17 舊 LQQ3 倉位 • 2026-12-01 更新)
                       </h3>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        將 GTC 限價單狀態切換為「已成交」或「掛單中」，頂部 20% CSH2 防線公式會自動扣除未成交的預留子彈。
-                      </p>
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${
+                        accelConfig.legacyLqq3Active
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      }`}>
+                        {accelConfig.legacyLqq3Active ? '🔄 過渡期生效中（暫停 CRUD 新倉）' : '✅ 已切換至標準 v3.0 雙引擎'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                      2026-11-30 已執行 TP1 沽出 <strong>11 股</strong> LQQ3 @ 22,350 GBp (£2,458.50)。餘下 <strong>10 股</strong>更新成本為 <strong className="mono text-indigo-200">£2,029 (~20,287 GBp)</strong>，由 Active OCA 保護；平倉歸零至 CSH2 後自動永久轉入 2.5% + 2.5% 單注新規。
+                    </p>
+                  </div>
+
+                  <button
+                    onClick={() => setAccelConfig(prev => ({ ...prev, legacyLqq3Active: !prev.legacyLqq3Active }))}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition whitespace-nowrap ${
+                      accelConfig.legacyLqq3Active
+                        ? 'bg-slate-900 hover:bg-slate-800 text-indigo-200 border-indigo-500/50'
+                        : 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-400'
+                    }`}
+                  >
+                    {accelConfig.legacyLqq3Active ? '手動切換為標準 v3.0' : '重新檢視過渡條款'}
+                  </button>
+                </div>
+
+                {accelConfig.legacyLqq3Active && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4 text-xs">
+                    <div className="bg-slate-950/90 rounded-xl p-3 border border-indigo-500/30">
+                      <div className="text-slate-400">餘倉 / 更新成本基準</div>
+                      <div className="mono font-bold text-white mt-1">
+                        {lqq3Row ? fmtNum(lqq3Row.position, 0) : 0} 股 ｜ £{fmtNum(accelConfig.lqq3LegacyCostBasisGbp, 0)} (~20,287p)
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">原 21 股於 2026-11-30 已沽 11 股</div>
+                    </div>
+                    <div className="bg-slate-950/90 rounded-xl p-3 border border-emerald-500/30">
+                      <div className="text-slate-400">OCA 上限止賺限價</div>
+                      <div className="mono font-bold text-emerald-400 mt-1">
+                        £{fmtNum(accelConfig.lqq3LegacyUpperTpGbp, 2)} (26,373 GBp)
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        現價 £{fmtNum(lqq3Row?.price, 2)} ({lqq3Row && accelConfig.lqq3LegacyUpperTpGbp > 0 ? `${fmtNum(((accelConfig.lqq3LegacyUpperTpGbp / lqq3Row.price) - 1) * 100, 1)}% 至目標` : '-'})
+                      </div>
+                    </div>
+                    <div className="bg-slate-950/90 rounded-xl p-3 border border-rose-500/30">
+                      <div className="text-slate-400">OCA 下限平手止損限價單</div>
+                      <div className="mono font-bold text-rose-400 mt-1">
+                        Stop £{fmtNum(accelConfig.lqq3LegacyBeStopGbp, 2)} / Lim £{fmtNum(accelConfig.lqq3LegacyBeLimitGbp, 2)}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">Stop 20,287 GBp / Limit 20,000 GBp</div>
+                    </div>
+                    <div className="bg-slate-950/90 rounded-xl p-3 border border-amber-500/30">
+                      <div className="text-slate-400">30 交易日硬時間止損 (Day 0: 11-17)</div>
+                      <div className={`mono font-bold mt-1 ${quantEngine.lqq3DaysHeld >= 30 ? 'text-rose-400' : quantEngine.lqq3DaysHeld >= 15 ? 'text-amber-300' : 'text-indigo-300'}`}>
+                        第 {quantEngine.lqq3DaysHeld} / 30 交易日
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">剩餘 {Math.max(0, 30 - quantEngine.lqq3DaysHeld)} 交易日 • CRUD 暫停新倉</div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 兩大跑道卡片: Runway A (LQQ3) + Runway B (CRUD) */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Runway A: LQQ3 */}
+                <div className="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 shadow-xl space-y-4">
+                  <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-bold mono text-xs">Runway A • LQQ3</span>
+                        <span className="text-xs text-slate-400">3x NASDAQ 100 (GBp ÷ 100)</span>
+                      </div>
+                      <h4 className="font-bold text-white text-base mt-1">科技槓桿加速器（單注上限 2.5% NAV）</h4>
+                    </div>
+                    <span className={`px-2.5 py-1 rounded-lg text-xs whitespace-nowrap ${lqq3Row?.signal?.color || 'bg-slate-800 text-slate-300'}`}>
+                      {lqq3Row?.signal?.label}
+                    </span>
+                  </div>
+
+                  {/* 趨勢濾網與技術條件 */}
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div className="bg-slate-950 rounded-xl p-3 border border-slate-800">
+                      <div className="text-slate-400">趨勢濾網 (VNRT ≥ 97% MA200)</div>
+                      <div className={`font-bold mono mt-1 ${!quantEngine.vnrtHasMa200 ? 'text-slate-400' : quantEngine.vnrtTrendGatePass ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {!quantEngine.vnrtHasMa200 ? '⏳ 待同步 MA200' : quantEngine.vnrtTrendGatePass ? '✅ 通過 (牛市/震盪)' : '🚫 關閉 (熊市保護)'}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mono mt-0.5">
+                        VNRT £{fmtNum(quantEngine.vnrtItem?.price, 2)} vs {quantEngine.vnrtTrendGateLine ? `£${fmtNum(quantEngine.vnrtTrendGateLine, 2)}` : 'N/A'}
+                      </div>
+                    </div>
+
+                    <div className="bg-slate-950 rounded-xl p-3 border border-slate-800">
+                      <div className="text-slate-400">進場觸發 (DD20≤-18% &amp; RSI&lt;15)</div>
+                      <div className="font-bold mono text-white mt-1">
+                        DD20: <span className={lqq3Row?.dd20Pct !== null && lqq3Row?.dd20Pct <= -18 ? 'text-emerald-400' : 'text-slate-300'}>
+                          {lqq3Row?.dd20Pct !== null ? `${fmtNum(lqq3Row.dd20Pct, 1)}%` : '待同步'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 mono mt-0.5">
+                        RSI(2): {fmtNum(lqq3Row?.rsi2, 1)} ｜ 單注約 {lqq3Row?.price > 0 ? Math.floor(quantEngine.singleShotBudgetGbp / lqq3Row.price) : 0} 股
+                      </div>
                     </div>
                   </div>
 
-                  <div className="space-y-3">
-                    {lqq3Config.tranches.map((tranche) => {
-                      const trancheCost = tranche.shares * tranche.buyPriceGbp;
-                      const isFilled = tranche.status === 'FILLED';
-                      return (
-                        <div
-                          key={tranche.id}
-                          className={`p-4 rounded-xl border transition flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 ${
-                            isFilled
-                              ? 'bg-emerald-950/20 border-emerald-500/40'
-                              : 'bg-slate-950/80 border-slate-800'
-                          }`}
-                        >
-                          <div className="space-y-1">
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-white text-sm">{tranche.label}</span>
-                              <span className={`text-[11px] px-2 py-0.5 rounded-full font-bold ${
-                                isFilled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
-                              }`}>
-                                {isFilled ? '✅ 已成交 (FILLED)' : '⏳ GTC 掛單待命 (PENDING)'}
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-400">{tranche.note}</p>
-                          </div>
+                  {/* 可編輯追蹤欄位 */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">進場日期 Day 0 (30 交易日硬時間止損)</label>
+                      <input
+                        type="date"
+                        value={accelConfig.lqq3EntryDate || ''}
+                        onChange={(e) => setAccelConfig(prev => ({ ...prev, lqq3EntryDate: e.target.value }))}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs mono text-white focus:border-indigo-500 focus:outline-none"
+                      />
+                      <div className="text-[11px] text-slate-500 mt-1">
+                        已持有 <span className={`font-bold mono ${quantEngine.lqq3DaysHeld >= 30 ? 'text-rose-400' : quantEngine.lqq3DaysHeld >= 15 ? 'text-amber-300' : 'text-indigo-300'}`}>{quantEngine.lqq3DaysHeld}</span> / 30 交易日（Day 15 健檢）
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">硬止損冷卻起計日 (15 交易日冷卻)</label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="date"
+                          value={accelConfig.lqq3CooldownStartDate || ''}
+                          onChange={(e) => setAccelConfig(prev => ({ ...prev, lqq3CooldownStartDate: e.target.value }))}
+                          className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs mono text-white focus:border-indigo-500 focus:outline-none"
+                        />
+                        {accelConfig.lqq3CooldownStartDate && (
+                          <button
+                            onClick={() => setAccelConfig(prev => ({ ...prev, lqq3CooldownStartDate: '' }))}
+                            className="px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+                            title="清除冷卻日期"
+                          >
+                            <i className="fas fa-times"></i>
+                          </button>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-1">
+                        {quantEngine.lqq3CooldownRem > 0 ? `❄️ 冷卻中，尚餘 ${quantEngine.lqq3CooldownRem} 交易日` : '✅ 無冷卻限制'}
+                      </div>
+                    </div>
+                  </div>
 
-                          <div className="flex items-center gap-4 w-full sm:w-auto justify-between sm:justify-end">
-                            <div className="text-right mono">
-                              <div className="text-sm font-bold text-white">{tranche.shares} 股 @ {fmtGBP(tranche.buyPriceGbp)}</div>
-                              <div className="text-xs text-slate-400">資金: {fmtGBP(trancheCost)}</div>
-                            </div>
+                  <div className="flex items-center justify-between bg-slate-950 rounded-xl px-3.5 py-2.5 border border-slate-800 text-xs">
+                    <label className="flex items-center gap-2 cursor-pointer text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(accelConfig.lqq3Tp1Executed)}
+                        onChange={(e) => setAccelConfig(prev => ({ ...prev, lqq3Tp1Executed: e.target.checked }))}
+                        className="rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500"
+                      />
+                      <span>已執行 TP1（沽半倉回 CSH2 + 餘倉移平手止損）</span>
+                    </label>
+                    <span className="mono text-slate-400 whitespace-nowrap">現持 {fmtNum(lqq3Row?.position, 0)} 股</span>
+                  </div>
 
-                            <button
-                              onClick={() => updateTrancheStatus(tranche.id, isFilled ? 'PENDING' : 'FILLED')}
-                              className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
-                                isFilled
-                                  ? 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-                                  : 'bg-emerald-600 text-white border-emerald-500 hover:bg-emerald-500'
-                              }`}
-                            >
-                              {isFilled ? '設為掛單中' : '標記已成交'}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                  {/* 規則摘要 */}
+                  <div className="bg-slate-950/70 rounded-xl p-3.5 border border-slate-800/80 text-[11px] text-slate-400 space-y-1.5 leading-relaxed">
+                    <div>• <span className="text-emerald-300 font-semibold">止賺 (TP)</span>：回報 ≥ +18% 或（VNRT RSI(2) &gt; 85 且回報 ≥ +5%）➔ 沽 <strong>50%</strong> 回 CSH2，餘下 50% 移至平手止損，直至打平手或第 30 日全清。</div>
+                    <div>• <span className="text-rose-300 font-semibold">硬價格止損</span>：回報 ≤ -20% ➔ 無條件全清回 CSH2 + <strong>15 交易日冷卻</strong>。</div>
+                    <div>• <span className="text-amber-300 font-semibold">硬時間止損</span>：進場起 <strong>30 交易日</strong>（Day 15 健檢提示）➔ 無條件全清回 CSH2。</div>
                   </div>
                 </div>
 
-                <div className="mt-6 bg-indigo-950/40 border border-indigo-500/30 rounded-xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                  <div className="text-xs space-y-1">
-                    <div className="text-indigo-200 font-bold">子彈覆蓋率校驗 (Ammo Coverage Check)</div>
-                    <div className="text-slate-400">
-                      未成交掛單所需預留現金：<span className="text-amber-300 mono font-bold">{fmtGBP(lqq3ReservedCash)}</span> ｜
-                      帳戶自由現金：<span className="text-cyan-300 mono font-bold">{fmtGBP(freeCash)}</span>
+                {/* Runway B: CRUD */}
+                <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-5 shadow-xl space-y-4">
+                  <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold mono text-xs">Runway B • CRUD</span>
+                        <span className="text-xs text-slate-400">WTI Crude Oil ETC (USD ÷ GBPUSD)</span>
+                      </div>
+                      <h4 className="font-bold text-white text-base mt-1">原油低相關加速器（單注上限 2.5% NAV）</h4>
+                    </div>
+                    <span className={`px-2.5 py-1 rounded-lg text-xs whitespace-nowrap ${crudRow?.signal?.color || 'bg-slate-800 text-slate-300'}`}>
+                      {crudRow?.signal?.label}
+                    </span>
+                  </div>
+
+                  {/* 趨勢濾網與技術條件 */}
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div className="bg-slate-950 rounded-xl p-3 border border-slate-800">
+                      <div className="text-slate-400">趨勢濾網 &amp; 過渡門禁</div>
+                      <div className={`font-bold mt-1 ${quantEngine.legacyOpen ? 'text-indigo-300' : 'text-emerald-400'}`}>
+                        {quantEngine.legacyOpen ? '⏸️ 暫停（待 Legacy LQQ3 平倉）' : '✅ 無趨勢濾網（已解鎖）'}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        與股市近零相關 • 雙觸發享有優先權
+                      </div>
+                    </div>
+
+                    <div className="bg-slate-950 rounded-xl p-3 border border-slate-800">
+                      <div className="text-slate-400">進場觸發 (DD20≤-10% &amp; RSI&lt;10)</div>
+                      <div className="font-bold mono text-white mt-1">
+                        DD20: <span className={crudRow?.dd20Pct !== null && crudRow?.dd20Pct <= -10 ? 'text-emerald-400' : 'text-slate-300'}>
+                          {crudRow?.dd20Pct !== null ? `${fmtNum(crudRow.dd20Pct, 1)}%` : '待同步'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 mono mt-0.5">
+                        RSI(2): {fmtNum(crudRow?.rsi2, 1)} ｜ 單注約 {crudRow?.price > 0 ? Math.floor(quantEngine.singleShotBudgetGbp / crudRow.price) : 0} 股
+                      </div>
                     </div>
                   </div>
-                  <div>
-                    {freeCash >= lqq3ReservedCash ? (
-                      <span className="px-3 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-bold">
-                        ✅ 資金充裕 (尚餘 {fmtGBP(freeCash - lqq3ReservedCash)} 可供 Core 買入)
-                      </span>
-                    ) : (
-                      <span className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">
-                        ⚠️ 自由現金不足，差額 {fmtGBP(lqq3ReservedCash - freeCash)}
-                      </span>
-                    )}
+
+                  {/* 可編輯追蹤欄位 */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">進場日期 Day 0 (30 交易日硬時間止損)</label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="date"
+                          value={accelConfig.crudEntryDate || ''}
+                          onChange={(e) => setAccelConfig(prev => ({ ...prev, crudEntryDate: e.target.value }))}
+                          className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs mono text-white focus:border-amber-500 focus:outline-none"
+                        />
+                        {accelConfig.crudEntryDate && (
+                          <button
+                            onClick={() => setAccelConfig(prev => ({ ...prev, crudEntryDate: '' }))}
+                            className="px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+                            title="清除進場日期"
+                          >
+                            <i className="fas fa-times"></i>
+                          </button>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-1">
+                        已持有 <span className={`font-bold mono ${quantEngine.crudDaysHeld >= 30 ? 'text-rose-400' : 'text-amber-300'}`}>{quantEngine.crudDaysHeld}</span> / 30 交易日（防期貨正價差損耗）
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">硬止損冷卻起計日 (10 交易日冷卻)</label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="date"
+                          value={accelConfig.crudCooldownStartDate || ''}
+                          onChange={(e) => setAccelConfig(prev => ({ ...prev, crudCooldownStartDate: e.target.value }))}
+                          className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs mono text-white focus:border-amber-500 focus:outline-none"
+                        />
+                        {accelConfig.crudCooldownStartDate && (
+                          <button
+                            onClick={() => setAccelConfig(prev => ({ ...prev, crudCooldownStartDate: '' }))}
+                            className="px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+                            title="清除冷卻日期"
+                          >
+                            <i className="fas fa-times"></i>
+                          </button>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-1">
+                        {quantEngine.crudCooldownRem > 0 ? `❄️ 冷卻中，尚餘 ${quantEngine.crudCooldownRem} 交易日` : '✅ 無冷卻限制'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between bg-slate-950 rounded-xl px-3.5 py-2.5 border border-slate-800 text-xs">
+                    <span className="text-slate-300">
+                      匯率換算 (GBP/USD): <span className="mono font-bold text-amber-300">{fmtNum(apiStatus.gbpUsdRate, 4)}</span>
+                    </span>
+                    <span className="mono text-slate-400 whitespace-nowrap">現持 {fmtNum(crudRow?.position, 0)} 股 @ £{fmtNum(crudRow?.price, 2)}</span>
+                  </div>
+
+                  {/* 規則摘要 */}
+                  <div className="bg-slate-950/70 rounded-xl p-3.5 border border-slate-800/80 text-[11px] text-slate-400 space-y-1.5 leading-relaxed">
+                    <div>• <span className="text-emerald-300 font-semibold">止賺 (TP)</span>：回報 ≥ +10% 或（CRUD RSI(2) &gt; 85 且回報 ≥ +3%）➔ <strong>100% 全清</strong>回撥 CSH2。</div>
+                    <div>• <span className="text-rose-300 font-semibold">硬價格止損</span>：回報 ≤ -15% ➔ 無條件全清回 CSH2 + <strong>10 交易日冷卻</strong>。</div>
+                    <div>• <span className="text-amber-300 font-semibold">硬時間止損</span>：進場起 <strong>30 交易日</strong> ➔ 無條件全清回 CSH2（避開原油期貨展期損耗）。</div>
                   </div>
                 </div>
               </div>
@@ -1770,7 +2975,7 @@
                     <i className="fas fa-paste text-cyan-400"></i> 貼上 IBKR CSV / 剪貼簿快速更新
                   </h3>
                   <p className="text-xs text-slate-400 mt-1">
-                    取代舊有 M365 Power Query！支援直接貼上 IBKR 匯出資料（自動清理 <code className="text-cyan-300">CSH2l</code>、<code className="text-cyan-300">VNRTl</code> 尾綴），格式：<code className="text-slate-300">代號, 股數, 均價, 最新價</code>。
+                    支援直接貼上 IBKR 匯出資料（自動清理 <code className="text-cyan-300">CSH2l</code>、<code className="text-cyan-300">VNRTl</code>、<code className="text-cyan-300">XWHSl</code> 等尾綴），格式：<code className="text-slate-300">代號, 股數, 均價, 最新價</code>。
                   </p>
                 </div>
 
@@ -1778,7 +2983,7 @@
                   rows="7"
                   value={importText}
                   onChange={(e) => setImportText(e.target.value)}
-                  placeholder={`範例格式 (可直接貼上)：\nCSH2l, 4800, 4.95, 5.047\nVNRTl, 225, 126.62, 136.09\nLQQ3l, 12, 213.18, 223.38\nGBP, 1989.15`}
+                  placeholder={`範例格式 (v3.0 活躍標的，可直接貼上)：\nCSH2l, 5455, 4.9641, 5.055\nVNRTl, 179, 127.07, 137.78\nXWHSl, 142, 51.71, 52.10\nSGLNl, 113, 54.27, 55.40\nLQQ3l, 10, 190.92, 223.71\nGBP, 58.10`}
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs mono text-slate-200 focus:border-cyan-500 focus:outline-none"
                 ></textarea>
 
@@ -1815,14 +3020,14 @@
                       <i className="fas fa-cloud-upload-alt text-emerald-400"></i> 跨電腦 / 手機無縫同步備份
                     </h3>
                     <p className="text-xs text-slate-400 mt-1">
-                      本網頁 App 完全無需安裝 Microsoft 365。在公司電腦更新數據後，下載 JSON 備份檔傳送至手機或家中 Mac/PC 匯入即可 100% 還原。
+                      匯出包含所有 v3.0 持倉、自由現金、板塊盾牌冷卻／買入次數、雙引擎加速器日期及手動修改紀錄的完整 JSON 備份。
                     </p>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                     <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
                       <div className="text-xs font-bold text-white">1. 匯出目前最新快照</div>
-                      <p className="text-[11px] text-slate-400">將目前所有持倉、自由現金、LQQ3 網格進度打包下載。</p>
+                      <p className="text-[11px] text-slate-400">打包下載全部持倉、板塊盾牌與加速器狀態。</p>
                       <button
                         onClick={exportJSON}
                         className="w-full mt-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium py-2 rounded-lg transition"
@@ -1833,7 +3038,7 @@
 
                     <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
                       <div className="text-xs font-bold text-white">2. 從其他裝置匯入快照</div>
-                      <p className="text-[11px] text-slate-400">選擇之前下載的 JSON 備份檔，即時同步全盤狀態。</p>
+                      <p className="text-[11px] text-slate-400">選擇 JSON 備份檔，即時同步全盤狀態。</p>
                       <label className="w-full mt-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-xs font-medium py-2 rounded-lg transition flex items-center justify-center cursor-pointer">
                         <i className="fas fa-folder-open mr-1"></i> 選擇 JSON 檔案匯入
                         <input type="file" accept=".json" onChange={importJSON} className="hidden" />
@@ -1842,13 +3047,13 @@
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-slate-800 flex justify-between items-center">
-                  <span className="text-xs text-slate-500">想恢復為系統預設的 11月23日 基準數據？</span>
+                <div className="pt-4 border-t border-slate-800 flex justify-between items-center gap-2">
+                  <span className="text-xs text-slate-500">想恢復為系統預設的 v3.0 基準數據？</span>
                   <button
                     onClick={resetDefault}
-                    className="text-xs text-rose-400 hover:text-rose-300 underline"
+                    className="text-xs text-rose-400 hover:text-rose-300 underline whitespace-nowrap"
                   >
-                    重置為預設快照
+                    重置為 v3.0 預設快照
                   </button>
                 </div>
               </div>
@@ -1856,7 +3061,7 @@
           )}
 
           <footer className="mt-10 pt-6 border-t border-slate-800/80 text-center text-xs text-slate-500">
-            <p>IBUK 量化配置戰情室 • 專為 ISA 免稅帳戶設計 • 數據儲存於本地瀏覽器 LocalStorage</p>
+            <p>IBUK 量化配置戰情室 v3.0 (Standalone Option 4A) • 專為 UK ISA 免稅帳戶設計 • 數據儲存於本地瀏覽器 LocalStorage</p>
           </footer>
         </div>
       );
