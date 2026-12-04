@@ -1,9 +1,9 @@
 {
-  "updatedAt": "2026-12-04 22:07 UTC",
+  "updatedAt": "2026-12-04 22:15 UTC",
   "ibkrSyncStatus": "LIVE",
   "ibkrError": null,
-  "ibkrPositionsUpdatedAt": "2026-12-04 22:07 UTC",
-  "costBasisUpdatedAt": "2026-12-04 22:07 UTC",
+  "ibkrPositionsUpdatedAt": "2026-12-04 22:15 UTC",
+  "costBasisUpdatedAt": "2026-12-04 22:15 UTC",
   "costBasisFallback": null,
   "gbpUsdRate": 1.3017,
   "freeCash": 58.1,
