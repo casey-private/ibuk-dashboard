@@ -1,6 +1,7 @@
 import os
 import csv
 import json
+import math
 import time
 import urllib.request
 import urllib.parse
@@ -50,6 +51,8 @@ LSE_ASSETS = [
     {"ticker": "CRUD", "yahoo": "CRUD.L", "is_pence": False, "is_usd": True},
 ]
 
+ACTIVE_TICKERS = frozenset(a["ticker"] for a in LSE_ASSETS)
+
 def http_get_text(url, retries=4, delay=3):
     """帶重試與瀏覽器 User-Agent 的 HTTP GET 工具"""
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
@@ -75,15 +78,140 @@ def parse_float(val):
     except ValueError:
         return None
 
-def fetch_ibkr_flex_positions():
+def normalize_ibkr_symbol(raw_sym, known_tickers=ACTIVE_TICKERS):
+    """正規化 IBKR 標的代號，避免誤刪本身以 'L' 結尾之代號（如 AAPL/ASML/IWVL）"""
+    raw = (raw_sym or "").strip()
+    if not raw:
+        return ""
+    upper = raw.upper()
+    if upper.endswith(".L") and len(upper) > 2:
+        return upper[:-2]
+    if upper in known_tickers:
+        return upper
+    if upper.endswith("L") and upper[:-1] in known_tickers:
+        return upper[:-1]
+    if len(raw) >= 4 and raw[-1] == "l" and raw[:-1].isupper():
+        return raw[:-1]
+    return upper
+
+_PLAIN_CSV_OTHER_HEADER_MARKERS = frozenset({
+    "ClientAccountID",
+    "AccountId",
+    "CurrencyPrimary",
+    "TradeID",
+    "TradePrice",
+    "ActionID",
+    "ExDate",
+    "PayDate",
+    "ReportDate",
+    "AssetClass",
+})
+
+def parse_flex_csv(csv_txt, gbp_usd=None):
+    """解析 IBKR Flex CSV（支援多區塊 HEADER/DATA 格式及連續純表格格式），回傳 (positions, free_cash)"""
+    positions = {}
+    free_cash = None
+    found_base_summary = False
+
+    if not csv_txt:
+        return positions, free_cash
+
+    section_map = {}  # sec_code -> ('POS' | 'CASH' | 'OTHER', cols)
+    pos_headers = None
+    cash_headers = None
+    active_section = None  # 'POS' or 'CASH'
+
+    cleaned_txt = csv_txt.lstrip("\ufeff")
+    reader = csv.reader(cleaned_txt.splitlines())
+    for raw_row in reader:
+        row = [c.strip() for c in raw_row]
+        if not row or not any(row):
+            continue
+
+        first = row[0].upper()
+        # 跳過 IBKR 報表封裝標記與警告列
+        if first in ("BOF", "EOF", "BOA", "EOA", "BOS", "EOS", "MSG"):
+            continue
+
+        # 情況 A：IBKR 多區塊標準格式 ("HEADER","POST",... / "DATA","POST",...)
+        if first == "HEADER" and len(row) >= 3:
+            sec_code = row[1].upper()
+            cols = row[2:]
+            is_trade_section = sec_code == "TRNT" or "TradeID" in cols or "TradePrice" in cols
+            if not is_trade_section and "Symbol" in cols and "Quantity" in cols:
+                section_map[sec_code] = ("POS", cols)
+                pos_headers = cols
+                print(f"📋 偵測到持倉區塊 ({sec_code}): {cols}")
+            elif "EndingCash" in cols or "EndingSettledCash" in cols:
+                section_map[sec_code] = ("CASH", cols)
+                cash_headers = cols
+                print(f"💰 偵測到現金區塊 ({sec_code}): {cols}")
+            else:
+                section_map[sec_code] = ("OTHER", cols)
+            continue
+
+        if first == "DATA" and len(row) >= 3:
+            sec_code = row[1].upper()
+            vals = row[2:]
+            sec_info = section_map.get(sec_code)
+            if not sec_info:
+                continue
+            sec_type, sec_cols = sec_info
+            if sec_type == "POS":
+                row_dict = dict(zip(sec_cols, vals))
+                if row_dict.get("Symbol") and parse_float(row_dict.get("Quantity")) is not None:
+                    _extract_position(row_dict, positions, gbp_usd=gbp_usd)
+            elif sec_type == "CASH":
+                row_dict = dict(zip(sec_cols, vals))
+                cash_val, is_base = _extract_cash(row_dict)
+                if cash_val is not None and (is_base or not found_base_summary):
+                    free_cash = cash_val
+                    if is_base:
+                        found_base_summary = True
+            continue
+
+        # 情況 B：無 HEADER/DATA 前綴的連續表格格式
+        is_trade_header = "TradeID" in row or "TradePrice" in row
+        if not is_trade_header and "Symbol" in row and "Quantity" in row:
+            pos_headers = row
+            active_section = "POS"
+            print(f"📋 偵測到持倉標題列: {row}")
+            continue
+
+        if "EndingCash" in row or "EndingSettledCash" in row:
+            cash_headers = row
+            active_section = "CASH"
+            print(f"💰 偵測到現金標題列: {row}")
+            continue
+
+        if any(col in _PLAIN_CSV_OTHER_HEADER_MARKERS for col in row):
+            active_section = None
+            continue
+
+        if active_section == "POS" and pos_headers:
+            row_dict = dict(zip(pos_headers, row))
+            _extract_position(row_dict, positions, gbp_usd=gbp_usd)
+        elif active_section == "CASH" and cash_headers:
+            row_dict = dict(zip(cash_headers, row))
+            cash_val, is_base = _extract_cash(row_dict)
+            if cash_val is not None and (is_base or not found_base_summary):
+                free_cash = cash_val
+                if is_base:
+                    found_base_summary = True
+
+    return positions, free_cash
+
+def fetch_ibkr_flex_positions(token=None, query_id=None, gbp_usd=None):
     """從 IBKR Flex Web Service 抓取最新持倉股數、成本及 Cash Report (Base Currency Summary)"""
-    if not IBKR_TOKEN or not IBKR_QUERY_ID:
+    token_val = (IBKR_TOKEN if token is None else str(token)).strip()
+    query_val = (IBKR_QUERY_ID if query_id is None else str(query_id)).strip()
+
+    if not token_val or not query_val:
         msg = "未偵測到 IBKR_TOKEN 或 IBKR_QUERY_ID，跳過 IBKR 持倉同步。"
         print(f"⚠️ {msg}")
         return {}, None, msg
 
     # 自動偵測是否不小心將較短的 Query ID 與較長的 Token 調轉填入 GitHub Secrets
-    token_val, query_val = IBKR_TOKEN, IBKR_QUERY_ID
     if len(token_val) <= 10 and len(query_val) >= 15:
         print("🔄 偵測到 IBKR_TOKEN 與 IBKR_QUERY_ID 長度可能調轉，自動互換重試...")
         token_val, query_val = query_val, token_val
@@ -143,106 +271,31 @@ def fetch_ibkr_flex_positions():
     )
 
     csv_txt = ""
-    for _ in range(8):
-        txt = http_get_text(get_url, retries=4, delay=4)
-        if "Symbol" in txt or "Quantity" in txt or "EndingCash" in txt:
-            csv_txt = txt
-            break
+    last_get_err = None
+    for attempt in range(8):
+        try:
+            txt = http_get_text(get_url, retries=4, delay=4)
+            if "Symbol" in txt or "Quantity" in txt or "EndingCash" in txt or "EndingSettledCash" in txt:
+                csv_txt = txt
+                break
+        except Exception as e:
+            last_get_err = f"GetStatement 連線異常: {e}"
+            print(f"⚠️ GetStatement 嘗試 {attempt + 1} 失敗: {e}")
         time.sleep(4)
 
     if not csv_txt:
-        err_timeout = "IBKR Flex GetStatement 逾時或報表格式未含持倉欄位"
+        err_timeout = last_get_err or "IBKR Flex GetStatement 逾時或報表格式未含持倉欄位"
         print(f"❌ {err_timeout}")
         return {}, None, err_timeout
 
-    positions = {}
-    free_cash = None
-    found_base_summary = False
-
-    section_map = {}  # sec_code -> ('POS' | 'CASH' | 'OTHER', cols)
-    pos_headers = None
-    cash_headers = None
-    active_section = None  # 'POS' or 'CASH'
-
-    reader = csv.reader(csv_txt.splitlines())
-    for raw_row in reader:
-        row = [c.strip() for c in raw_row]
-        if not row or not any(row):
-            continue
-
-        first = row[0].upper()
-        # 跳過 IBKR 報表封裝標記與警告列
-        if first in ("BOF", "EOF", "BOA", "EOA", "BOS", "EOS", "MSG"):
-            continue
-
-        # 情況 A：IBKR 多區塊標準格式 ("HEADER","POST",... / "DATA","POST",...)
-        if first == "HEADER" and len(row) >= 3:
-            sec_code = row[1].upper()
-            cols = row[2:]
-            if "Symbol" in cols and "Quantity" in cols:
-                section_map[sec_code] = ("POS", cols)
-                pos_headers = cols
-                print(f"📋 偵測到持倉區塊 ({sec_code}): {cols}")
-            elif "EndingCash" in cols or "EndingSettledCash" in cols:
-                section_map[sec_code] = ("CASH", cols)
-                cash_headers = cols
-                print(f"💰 偵測到現金區塊 ({sec_code}): {cols}")
-            else:
-                section_map[sec_code] = ("OTHER", cols)
-            continue
-
-        if first == "DATA" and len(row) >= 3:
-            sec_code = row[1].upper()
-            vals = row[2:]
-            sec_info = section_map.get(sec_code)
-            if not sec_info:
-                continue
-            sec_type, sec_cols = sec_info
-            if sec_type == "POS":
-                row_dict = dict(zip(sec_cols, vals))
-                if row_dict.get("Symbol") and parse_float(row_dict.get("Quantity")) is not None:
-                    _extract_position(row_dict, positions)
-            elif sec_type == "CASH":
-                row_dict = dict(zip(sec_cols, vals))
-                cash_val, is_base = _extract_cash(row_dict)
-                if cash_val is not None and (is_base or not found_base_summary):
-                    free_cash = cash_val
-                    if is_base:
-                        found_base_summary = True
-            continue
-
-        # 情況 B：無 HEADER/DATA 前綴的連續表格格式
-        if "Symbol" in row and "Quantity" in row:
-            pos_headers = row
-            active_section = "POS"
-            print(f"📋 偵測到持倉標題列: {row}")
-            continue
-
-        if "EndingCash" in row or "EndingSettledCash" in row:
-            cash_headers = row
-            active_section = "CASH"
-            print(f"💰 偵測到現金標題列: {row}")
-            continue
-
-        if active_section == "POS" and pos_headers:
-            row_dict = dict(zip(pos_headers, row))
-            _extract_position(row_dict, positions)
-        elif active_section == "CASH" and cash_headers:
-            row_dict = dict(zip(cash_headers, row))
-            cash_val, is_base = _extract_cash(row_dict)
-            if cash_val is not None and (is_base or not found_base_summary):
-                free_cash = cash_val
-                if is_base:
-                    found_base_summary = True
-
+    positions, free_cash = parse_flex_csv(csv_txt, gbp_usd=gbp_usd)
     print(f"✅ 成功解析 IBKR 持倉：{len(positions)} 隻標的 | 自由現金 (freeCash): {free_cash}")
     return positions, free_cash, None
 
-def _extract_position(row_dict, positions):
-    sym = row_dict.get("Symbol", "").strip().upper()
-    if not sym:
+def _extract_position(row_dict, positions, gbp_usd=None):
+    clean_sym = normalize_ibkr_symbol(row_dict.get("Symbol", ""))
+    if not clean_sym:
         return
-    clean_sym = sym[:-1] if sym.endswith("L") and len(sym) >= 4 else sym
     qty = parse_float(row_dict.get("Quantity"))
     if qty is None:
         return
@@ -254,6 +307,27 @@ def _extract_position(row_dict, positions):
         cost_basis = qty * avg_price
     elif (avg_price is None or avg_price <= 0) and cost_basis is not None and cost_basis > 0 and qty > 0:
         avg_price = cost_basis / qty
+
+    curr = (
+        row_dict.get("CurrencyPrimary")
+        or row_dict.get("Currency")
+        or ""
+    ).strip().upper()
+    fx_to_base = parse_float(row_dict.get("FXRateToBase"))
+    fx_mult = 1.0
+    if curr and curr not in ("GBP", "BASE_SUMMARY", "BASE", "TOTAL"):
+        if fx_to_base is not None and math.isfinite(fx_to_base) and fx_to_base > 0:
+            fx_mult = fx_to_base
+        elif curr == "USD" and gbp_usd is not None and math.isfinite(gbp_usd) and gbp_usd > 0:
+            fx_mult = 1.0 / gbp_usd
+        elif curr == "GBX":
+            fx_mult = 0.01
+
+    if fx_mult != 1.0:
+        if avg_price is not None and avg_price > 0:
+            avg_price *= fx_mult
+        if cost_basis is not None and cost_basis > 0:
+            cost_basis *= fx_mult
 
     existing = positions.get(clean_sym)
     # 防止同一標的於 CSV 中出現多列（如 lot/summary）時，零成本列覆蓋已解析之有效成本
@@ -293,13 +367,16 @@ def compute_wilder_indicators(closes):
     if not closes or len(closes) < 16:
         return None
 
-    ma4 = sum(closes[-4:]) / min(4, len(closes))
-    ma30 = sum(closes[-30:]) / min(30, len(closes))
+    ma4 = sum(closes[-4:]) / 4.0
+    ma30 = (sum(closes[-30:]) / 30.0) if len(closes) >= 30 else None
     ma200 = (sum(closes[-200:]) / 200.0) if len(closes) >= 200 else None
 
-    recent_20 = closes[-20:]
-    rolling_20_max = max(recent_20)
-    dd20 = ((closes[-1] / rolling_20_max) - 1.0) if rolling_20_max > 0 else 0.0
+    if len(closes) >= 20:
+        recent_20 = closes[-20:]
+        rolling_20_max = max(recent_20)
+        dd20 = ((closes[-1] / rolling_20_max) - 1.0) if rolling_20_max > 0 else 0.0
+    else:
+        dd20 = None
 
     gains = []
     losses = []
@@ -335,10 +412,19 @@ def compute_wilder_indicators(closes):
         "rsi2": round(rsi2, 2),
         "rsi14": round(rsi14, 2),
         "ma4": round(ma4, 4),
-        "ma30": round(ma30, 4),
+        "ma30": round(ma30, 4) if ma30 is not None else None,
         "ma200": round(ma200, 4) if ma200 is not None else None,
-        "dd20Pct": round(dd20 * 100.0, 2),
+        "dd20Pct": round(dd20 * 100.0, 2) if dd20 is not None else None,
     }
+
+def _as_positive_finite(val):
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    return f if (math.isfinite(f) and f > 0) else None
 
 def extract_completed_daily_closes(result, now_ts=None):
     """
@@ -347,7 +433,7 @@ def extract_completed_daily_closes(result, now_ts=None):
     2. 比對 Yahoo chart meta.currentTradingPeriod.regular 與當前 UTC 時間：
        若最新交易時段尚未結束 (now_ts < regular.end)，排除屬於該未收市時段 (ts >= regular.start) 之日內 K 線，
        確保所有指標嚴格基於已完成之 T-1 官方日線收市價。
-    3. 依交易所當地日曆日期去重，避免同日重複列扭曲 RSI/MA/DD20。
+    3. 依交易所當地日曆日期去重並按日期遞增排序，避免同日重複或亂序扭曲 RSI/MA/DD20。
     """
     if not result:
         return []
@@ -365,7 +451,12 @@ def extract_completed_daily_closes(result, now_ts=None):
     raw_closes = (quotes[0] or {}).get("close") or []
 
     if not timestamps:
-        return [float(c) for c in raw_closes if c is not None and float(c) > 0]
+        closes = []
+        for c in raw_closes:
+            c_val = _as_positive_finite(c)
+            if c_val is not None:
+                closes.append(c_val)
+        return closes
 
     is_session_unclosed = (
         reg_start is not None
@@ -374,21 +465,44 @@ def extract_completed_daily_closes(result, now_ts=None):
     )
 
     daily_by_day = {}
-    day_order = []
     for ts, c in zip(timestamps, raw_closes):
-        if ts is None or c is None:
+        if ts is None:
             continue
-        c_val = float(c)
-        if c_val <= 0:
+        c_val = _as_positive_finite(c)
+        if c_val is None:
             continue
         if is_session_unclosed and ts >= reg_start:
             continue
         day_key = int((ts + gmtoffset) // 86400)
-        if day_key not in daily_by_day:
-            day_order.append(day_key)
         daily_by_day[day_key] = c_val
 
-    return [daily_by_day[d] for d in day_order]
+    return [daily_by_day[d] for d in sorted(daily_by_day)]
+
+def extract_latest_fx_rate(result):
+    """
+    萃取 24 小時外匯 (如 GBPUSD=X) 最新有效匯率。
+    外匯 24 小時交易時段於當日結束前皆為未收市狀態，套用股票未收市過濾器會誤刪當日匯率而用上過時匯率。
+    優先採用 meta.regularMarketPrice，其次最新有效日線收市價，再其次 previousClose。
+    """
+    if not result:
+        return None
+    meta = result.get("meta") or {}
+    spot = _as_positive_finite(meta.get("regularMarketPrice"))
+    if spot is not None:
+        return spot
+
+    quotes = (result.get("indicators") or {}).get("quote") or [{}]
+    raw_closes = (quotes[0] or {}).get("close") or []
+    for c in reversed(raw_closes):
+        c_val = _as_positive_finite(c)
+        if c_val is not None:
+            return c_val
+
+    for key in ("chartPreviousClose", "previousClose"):
+        prev = _as_positive_finite(meta.get(key))
+        if prev is not None:
+            return prev
+    return None
 
 def fetch_yahoo_lse_series(symbol):
     """直接從伺服器抓取 Yahoo Finance 2 年日線（≥250 交易日供計算 MA200 與 DD20，嚴格零前瞻）"""
@@ -409,19 +523,47 @@ def fetch_yahoo_lse_series(symbol):
             last_err = e
     raise last_err or RuntimeError(f"無法抓取 {symbol} 日線數據")
 
-def main():
+def fetch_yahoo_fx_rate(symbol="GBPUSD=X"):
+    """抓取 24 小時外匯即時／最新有效匯率（不受股票未收市日線過濾器影響）"""
+    endpoints = [
+        f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range=5d&interval=1d",
+        f"https://query2.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range=5d&interval=1d",
+    ]
+    last_err = None
+    for url in endpoints:
+        try:
+            raw = http_get_text(url)
+            data = json.loads(raw)
+            result = data["chart"]["result"][0]
+            rate = extract_latest_fx_rate(result)
+            if rate is not None:
+                return rate
+        except Exception as e:
+            last_err = e
+    raise last_err or RuntimeError(f"無法抓取 {symbol} 匯率數據")
+
+def main(data_path="data.json"):
     now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
     # 先讀取上一份 data.json 作為防洗白後備（避免 IBKR 伺服器偶發逾時或回傳 0 覆蓋成空值）
     prev_data = {}
-    if os.path.exists("data.json"):
+    if os.path.exists(data_path):
         try:
-            with open("data.json", "r", encoding="utf-8") as f:
+            with open(data_path, "r", encoding="utf-8") as f:
                 prev_data = json.load(f)
         except Exception as e:
             print(f"⚠️ 讀取舊 data.json 失敗: {e}")
 
-    ibkr_pos, ibkr_cash, ibkr_err = fetch_ibkr_flex_positions()
+    # 先取得最新 GBP/USD 匯率，供 USD 報價標的（如 CRUD）之持倉成本與市價一致換算為 GBP
+    gbp_usd = _as_positive_finite(prev_data.get("gbpUsdRate")) or 1.318
+    try:
+        fx_rate = fetch_yahoo_fx_rate("GBPUSD=X")
+        if fx_rate and fx_rate > 0:
+            gbp_usd = round(fx_rate, 4)
+    except Exception as e:
+        print(f"⚠️ GBP/USD 匯率抓取失敗，沿用預設值: {e}")
+
+    ibkr_pos, ibkr_cash, ibkr_err = fetch_ibkr_flex_positions(gbp_usd=gbp_usd)
 
     ibkr_sync_status = "LIVE" if not ibkr_err else "CACHED_FALLBACK"
     used_cached_positions = False
@@ -464,7 +606,7 @@ def main():
                         pos_obj["costBasis"] = prev_cost
                     else:
                         pos_obj["costBasis"] = round(qty * prev_avg, 2)
-                cost_basis_fallback_tickers.append(sym)
+                    cost_basis_fallback_tickers.append(sym)
             else:
                 has_live_cost_basis = True
 
@@ -490,19 +632,8 @@ def main():
         cost_basis_updated_at = prev_data.get("costBasisUpdatedAt") or prev_data.get("updatedAt")
         cost_basis_fallback = prev_data.get("costBasisFallback")
 
-    gbp_usd = prev_data.get("gbpUsdRate") or 1.318
-    if not isinstance(gbp_usd, (int, float)) or gbp_usd <= 0:
-        gbp_usd = 1.318
-    try:
-        fx_closes = fetch_yahoo_lse_series("GBPUSD=X")
-        if fx_closes and fx_closes[-1] > 0:
-            gbp_usd = round(fx_closes[-1], 4)
-    except Exception as e:
-        print(f"⚠️ GBP/USD 匯率抓取失敗，沿用預設值: {e}")
-
     prev_market = prev_data.get("marketData") or {}
-    active_tickers = {a["ticker"] for a in LSE_ASSETS}
-    market_data = {t: v for t, v in prev_market.items() if t in active_tickers}
+    market_data = {t: v for t, v in prev_market.items() if t in ACTIVE_TICKERS}
 
     for asset in LSE_ASSETS:
         t = asset["ticker"]
@@ -517,13 +648,15 @@ def main():
                 if asset["is_pence"]:
                     price_gbp /= 100.0
                     ma4_gbp /= 100.0
-                    ma30_gbp /= 100.0
+                    if ma30_gbp is not None:
+                        ma30_gbp /= 100.0
                     if ma200_gbp is not None:
                         ma200_gbp /= 100.0
                 if asset["is_usd"]:
                     price_gbp /= gbp_usd
                     ma4_gbp /= gbp_usd
-                    ma30_gbp /= gbp_usd
+                    if ma30_gbp is not None:
+                        ma30_gbp /= gbp_usd
                     if ma200_gbp is not None:
                         ma200_gbp /= gbp_usd
 
@@ -532,14 +665,15 @@ def main():
                     "rsi2": ind["rsi2"],
                     "rsi14": ind["rsi14"],
                     "ma4": round(ma4_gbp, 4),
-                    "ma30": round(ma30_gbp, 4),
+                    "ma30": round(ma30_gbp, 4) if ma30_gbp is not None else None,
                     "ma200": round(ma200_gbp, 4) if ma200_gbp is not None else None,
                     "dd20Pct": ind["dd20Pct"],
                 }
                 ma200_str = f"£{ma200_gbp:.2f}" if ma200_gbp is not None else "N/A"
+                dd20_str = f"{ind['dd20Pct']}%" if ind["dd20Pct"] is not None else "N/A"
                 print(
                     f"✅ {asset['yahoo']}: £{price_gbp:.4f} | RSI(2)={ind['rsi2']} "
-                    f"| MA200={ma200_str} | DD20={ind['dd20Pct']}% (bars={len(closes)})"
+                    f"| MA200={ma200_str} | DD20={dd20_str} (bars={len(closes)})"
                 )
         except Exception as e:
             print(f"❌ {asset['yahoo']} 抓取失敗（保留舊值）: {e}")
@@ -557,7 +691,7 @@ def main():
         "marketData": market_data,
     }
 
-    with open("data.json", "w", encoding="utf-8") as f:
+    with open(data_path, "w", encoding="utf-8") as f:
         json.dump(output, f, ensure_ascii=False, indent=2)
     print("🎉 data.json 更新完成！")
 
