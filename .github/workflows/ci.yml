@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  python:
+    name: Python syntax & unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Compile-check Python files
+        shell: bash
+        run: |
+          set -euo pipefail
+          dirs=()
+          [ -d scripts ] && dirs+=(scripts)
+          [ -d tests/python ] && dirs+=(tests/python)
+          if [ "${#dirs[@]}" -eq 0 ]; then
+            echo "::notice::No Python directories found; skipping py_compile."
+            exit 0
+          fi
+          mapfile -t py_files < <(find "${dirs[@]}" -type f -name '*.py' | sort)
+          if [ "${#py_files[@]}" -eq 0 ]; then
+            echo "::notice::No Python files found; skipping py_compile."
+            exit 0
+          fi
+          echo "Compile-checking ${#py_files[@]} Python file(s)..."
+          python3 -m py_compile "${py_files[@]}"
+
+      - name: Run Python unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -d tests/python ]; then
+            echo "::notice::tests/python does not exist yet; skipping Python unit tests."
+            exit 0
+          fi
+          python3 -m unittest discover -v tests/python
+
+  javascript:
+    name: JavaScript syntax & unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Syntax-check JS modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -d js ]; then
+            echo "::notice::js/ does not exist yet; skipping JS syntax check."
+            exit 0
+          fi
+          mapfile -t js_files < <(find js -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) | sort)
+          if [ "${#js_files[@]}" -eq 0 ]; then
+            echo "::notice::No JS files found under js/; skipping syntax check."
+            exit 0
+          fi
+          for f in "${js_files[@]}"; do
+            echo "Checking syntax: ${f}"
+            node --check "$f"
+          done
+
+      - name: Run JavaScript unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -d tests/js ]; then
+            echo "::notice::tests/js does not exist yet; skipping JavaScript unit tests."
+            exit 0
+          fi
+          mapfile -t test_files < <(find tests/js -type f \( -name '*.test.js' -o -name '*.test.mjs' -o -name '*.test.cjs' -o -name 'test_*.js' -o -name 'test-*.js' \) | sort)
+          if [ "${#test_files[@]}" -eq 0 ]; then
+            mapfile -t test_files < <(find tests/js -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) | sort)
+          fi
+          if [ "${#test_files[@]}" -eq 0 ]; then
+            echo "::notice::No JS test files found under tests/js; skipping JavaScript unit tests."
+            exit 0
+          fi
+          echo "Running node --test on ${#test_files[@]} file(s)..."
+          node --test "${test_files[@]}"
