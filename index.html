@@ -79,6 +79,10 @@
       fmtNum,
       computeExcelIndicators,
       extractCompletedDailyCloses,
+      parseCsvLine,
+      parseNumericField,
+      normalizeTickerSymbol,
+      resolveCsvCostAndAvg,
       calculateHoldingsMetrics,
       evaluate
     } = window.IBUKQuantEngine;
@@ -725,10 +729,12 @@
         }
       }, [manualOverrides]);
 
-      // --- Sector Shield Layer 3 自動重置：當 T-1 Close >= MA200 時自動將 belowMa200Buys 歸零 ---
+      // --- Sector Shield Layer 3 自動重置：僅依官方 T-1 收市價 >= MA200 永久歸零 belowMa200Buys（跳過暫時手動試算改價） ---
       useEffect(() => {
         const tickersToReset = [];
         SECTOR_SHIELD_TICKERS.forEach(t => {
+          const hasManualPriceOv = Boolean(manualOverrides && manualOverrides.prices && manualOverrides.prices[t] !== undefined);
+          if (hasManualPriceOv) return;
           const item = holdings.find(h => h.ticker === t);
           const st = sectorShieldState[t];
           if (item && item.ma200 !== null && item.ma200 > 0 && item.price >= item.ma200 && st && st.belowMa200Buys > 0) {
@@ -744,19 +750,33 @@
             return next;
           });
         }
-      }, [holdings, sectorShieldState]);
+      }, [holdings, sectorShieldState, manualOverrides]);
 
-      // --- LQQ3 平倉自動清理：無論舊倉過渡模式或標準 v3.0，平倉至 0 股時自動歸零 legacyLqq3Active 與 lqq3Tp1Executed ---
+      // --- 加速器平倉自動清理：LQQ3 / CRUD 平倉至 0 股時自動清除過渡標記、TP1 標記與舊進場日期，避免下一單誤觸 30 日硬時間止損 ---
       useEffect(() => {
         const lqq3 = holdings.find(h => h.ticker === 'LQQ3');
-        if (lqq3 && lqq3.position <= 0 && (accelConfig.legacyLqq3Active || accelConfig.lqq3Tp1Executed)) {
+        const crud = holdings.find(h => h.ticker === 'CRUD');
+        const clearLqq3 = Boolean(
+          lqq3 && lqq3.position <= 0 &&
+          (accelConfig.legacyLqq3Active || accelConfig.lqq3Tp1Executed || accelConfig.lqq3EntryDate)
+        );
+        const clearCrud = Boolean(
+          crud && crud.position <= 0 && accelConfig.crudEntryDate
+        );
+        if (clearLqq3 || clearCrud) {
           setAccelConfig(prev => ({
             ...prev,
-            legacyLqq3Active: false,
-            lqq3Tp1Executed: false
+            ...(clearLqq3 ? { legacyLqq3Active: false, lqq3Tp1Executed: false, lqq3EntryDate: '' } : {}),
+            ...(clearCrud ? { crudEntryDate: '' } : {})
           }));
         }
-      }, [holdings, accelConfig.legacyLqq3Active, accelConfig.lqq3Tp1Executed]);
+      }, [
+        holdings,
+        accelConfig.legacyLqq3Active,
+        accelConfig.lqq3Tp1Executed,
+        accelConfig.lqq3EntryDate,
+        accelConfig.crudEntryDate
+      ]);
 
       // 1. 各持倉市值與盈虧
       const calculatedHoldings = useMemo(() => {
@@ -976,13 +996,13 @@
             if (meta.isPence) {
               priceGbp = priceGbp / 100;
               ma4Gbp = ma4Gbp / 100;
-              ma30Gbp = ma30Gbp / 100;
+              if (ma30Gbp !== null) ma30Gbp = ma30Gbp / 100;
               if (ma200Gbp !== null) ma200Gbp = ma200Gbp / 100;
             }
             if (meta.isUsd && gbpUsd > 0) {
               priceGbp = priceGbp / gbpUsd;
               ma4Gbp = ma4Gbp / gbpUsd;
-              ma30Gbp = ma30Gbp / gbpUsd;
+              if (ma30Gbp !== null) ma30Gbp = ma30Gbp / gbpUsd;
               if (ma200Gbp !== null) ma200Gbp = ma200Gbp / gbpUsd;
             }
 
@@ -994,7 +1014,7 @@
               rsi2: indicators.rsi2,
               rsi14: indicators.rsi14,
               ma4: Number(ma4Gbp.toFixed(4)),
-              ma30: Number(ma30Gbp.toFixed(4)),
+              ma30: ma30Gbp !== null ? Number(ma30Gbp.toFixed(4)) : h.ma30,
               ma200: ma200Gbp !== null ? Number(ma200Gbp.toFixed(4)) : null,
               dd20Pct: indicators.dd20Pct
             };
@@ -1033,7 +1053,7 @@
           return;
         }
         try {
-          const lines = importText.trim().split('\n');
+          const lines = importText.trim().split(/\r?\n/);
           let updatedCount = 0;
           const newHoldings = holdings.map(h => ({ ...h }));
           let detectedCash = null;
@@ -1043,34 +1063,31 @@
           const csvCostOv = {};
 
           lines.forEach(line => {
-            const cols = line.split(/[,\t;]/).map(c => c.replace(/^"|"$/g, '').trim());
+            const cols = parseCsvLine(line);
             if (cols.length >= 2) {
-              const rawSymbol = cols[0].toUpperCase();
-              const cleanSymbol = rawSymbol.replace(/L$/, '');
+              const cleanSymbol = normalizeTickerSymbol(cols[0]);
 
               if (cleanSymbol === 'GBP' || cleanSymbol === 'CASH') {
-                const numVal = parseFloat(cols[cols.length - 1]) || parseFloat(cols[1]);
+                const lastVal = parseNumericField(cols[cols.length - 1]);
+                const secondVal = parseNumericField(cols[1]);
+                const numVal = !isNaN(lastVal) ? lastVal : secondVal;
                 if (!isNaN(numVal) && numVal >= 0) detectedCash = numVal;
               } else {
                 const targetIdx = newHoldings.findIndex(h => h.ticker === cleanSymbol);
                 if (targetIdx !== -1) {
-                  const pos = parseFloat(cols[1]);
-                  const costOrAvg = parseFloat(cols[2]);
-                  const mktPrice = parseFloat(cols[3]);
+                  const pos = parseNumericField(cols[1]);
+                  const costOrAvg = parseNumericField(cols[2]);
+                  const mktPrice = parseNumericField(cols[3]);
 
                   if (!isNaN(pos) && pos >= 0) {
                     newHoldings[targetIdx].position = pos;
                     csvPosOv[cleanSymbol] = pos;
-                    if (!isNaN(costOrAvg) && costOrAvg > 0) {
-                      if (pos > 0 && costOrAvg > pos * 2) {
-                        newHoldings[targetIdx].costBasis = costOrAvg;
-                        newHoldings[targetIdx].avgPrice = costOrAvg / pos;
-                      } else {
-                        newHoldings[targetIdx].avgPrice = costOrAvg;
-                        newHoldings[targetIdx].costBasis = pos * costOrAvg;
-                      }
-                      csvAvgOv[cleanSymbol] = newHoldings[targetIdx].avgPrice;
-                      csvCostOv[cleanSymbol] = newHoldings[targetIdx].costBasis;
+                    const resolved = resolveCsvCostAndAvg(pos, costOrAvg, mktPrice, newHoldings[targetIdx].price);
+                    if (resolved) {
+                      newHoldings[targetIdx].avgPrice = resolved.avgPrice;
+                      newHoldings[targetIdx].costBasis = resolved.costBasis;
+                      csvAvgOv[cleanSymbol] = resolved.avgPrice;
+                      csvCostOv[cleanSymbol] = resolved.costBasis;
                     }
                     if (!isNaN(mktPrice) && mktPrice > 0) {
                       newHoldings[targetIdx].price = mktPrice;
@@ -1179,8 +1196,12 @@
         setImportMsg({ type: 'success', text: '已重置為 v3.0 基準數據（2026-12-04 快照）並清除手動修改紀錄！' });
       };
 
-      // CSH2 階梯視覺樣式
-      const csh2TierMeta = quantEngine.currentLadderTier === 'CIRCUIT_BREAKER'
+      // CSH2 階梯視覺樣式 (對齊 Step 1 回補後之 effectiveLadderTier，避免與核心買入訊號矛盾)
+      const csh2TierChanged = quantEngine.currentLadderTier !== quantEngine.effectiveLadderTier;
+      const csh2TransitionNote = csh2TierChanged
+        ? `止賺回補後 ${fmtNum(csh2Pct, 1)}%→${fmtNum(quantEngine.csh2PctAfterStep1, 1)}% • `
+        : '';
+      const csh2TierMeta = quantEngine.effectiveLadderTier === 'CIRCUIT_BREAKER'
         ? {
             border: 'border-rose-500 animate-pulse',
             text: 'text-rose-400',
@@ -1188,20 +1209,20 @@
             label: '🚨 硬斷路器 (<15%)',
             rule: '全面停買 • 嚴禁推低 CSH2 < 15.0%'
           }
-        : quantEngine.currentLadderTier === 'TIGHTENED'
+        : quantEngine.effectiveLadderTier === 'TIGHTENED'
         ? {
             border: 'border-amber-500/60',
             text: 'text-amber-400',
             badge: 'bg-amber-500/20 text-amber-300 border border-amber-500/40',
-            label: '⚠️ 收緊防禦 (15–17.5%)',
-            rule: '僅 RSI<5 & -£300 買入 • 暫停加速器'
+            label: csh2TierChanged ? '⚠️ 回補後收緊防禦 (15–17.5%)' : '⚠️ 收緊防禦 (15–17.5%)',
+            rule: `${csh2TransitionNote}僅 RSI<5 & -£300 買入 • 暫停加速器`
           }
         : {
             border: 'border-emerald-500/30',
             text: 'text-emerald-400',
             badge: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30',
-            label: '🛡️ 正常模式 (≥17.5%)',
-            rule: 'RSI(2)<15 & -£200 • 加速器須買後 ≥17.5%'
+            label: csh2TierChanged ? '🛡️ 回補後正常模式 (≥17.5%)' : '🛡️ 正常模式 (≥17.5%)',
+            rule: `${csh2TransitionNote}RSI(2)<15 & -£200 • 加速器須買後 ≥17.5%`
           };
 
       return (
@@ -1707,12 +1728,12 @@
                               <span className="text-slate-500 ml-1">/ {fmtNum(row.rsi14, 0)}</span>
                             </td>
 
-                            <td className="py-3.5 px-3 text-right mono text-[11px] whitespace-nowrap" title={`MA4: £${fmtNum(row.ma4, 2)} | MA30: £${fmtNum(row.ma30, 2)}`}>
+                            <td className="py-3.5 px-3 text-right mono text-[11px] whitespace-nowrap" title={`MA4: £${fmtNum(row.ma4, 2)} | MA30: ${row.ma30 !== null && row.ma30 !== undefined ? `£${fmtNum(row.ma30, 2)}` : '待同步'}`}>
                               <div className={row.ma200 !== null ? (belowMa200 ? 'text-rose-300' : 'text-emerald-300') : 'text-slate-500'}>
                                 {row.ma200 !== null ? `${belowMa200 ? '▼' : '▲'} £${fmtNum(row.ma200, row.ma200 < 10 ? 3 : 2)}` : 'MA200 待同步'}
                               </div>
                               <div className={row.dd20Pct !== null && row.dd20Pct <= -10 ? 'text-amber-300 font-semibold' : 'text-slate-500'}>
-                                {row.dd20Pct !== null ? `DD20 ${fmtNum(row.dd20Pct, 1)}%` : `MA30 £${fmtNum(row.ma30, 2)}`}
+                                {row.dd20Pct !== null ? `DD20 ${fmtNum(row.dd20Pct, 1)}%` : (row.ma30 !== null && row.ma30 !== undefined ? `MA30 £${fmtNum(row.ma30, 2)}` : 'DD20 待同步')}
                               </div>
                             </td>
 
@@ -1781,12 +1802,14 @@
                             <span className="text-xs text-slate-300 truncate">{row?.name.split(' (')[0]}</span>
                           </div>
                           <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${
+                            !sh.hasMa200 ? 'bg-slate-800 text-amber-300 border border-amber-500/40' :
                             sh.isDeepBear ? 'bg-rose-600 text-white' :
                             sh.isCooldownLocked ? 'bg-cyan-900 text-cyan-200 border border-cyan-500/40' :
                             sh.isMax2Locked ? 'bg-amber-600 text-white' :
                             'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                           }`}>
-                            {sh.isDeepBear ? '🛑 深熊熔斷' :
+                            {!sh.hasMa200 ? '⏳ 待同步 MA200' :
+                             sh.isDeepBear ? '🛑 深熊熔斷' :
                              sh.isCooldownLocked ? `❄️ 冷卻餘 ${sh.cooldownRem}D` :
                              sh.isMax2Locked ? '🔒 已滿2次' : '✅ 正常解鎖'}
                           </span>
@@ -1840,7 +1863,8 @@
                             <div>
                               <div className="text-[11px] text-slate-400">MA200 下已買次數 (上限 2)</div>
                               <div className="text-[10px] text-slate-500">
-                                {sh.hasMa200 && !sh.isBelowMa200 ? '現價 ≥ MA200（自動歸零保護）' : '低於 MA200 時累計上限 2 次'}
+                                {!sh.hasMa200 ? '待同步 MA200（暫停買入・保留計數）' :
+                                 !sh.isBelowMa200 ? '現價 ≥ MA200（自動歸零保護）' : '低於 MA200 時累計上限 2 次'}
                               </div>
                             </div>
                             <div className="flex items-center gap-1">

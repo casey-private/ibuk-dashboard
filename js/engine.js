@@ -13,6 +13,10 @@
   const SECTOR_SHIELD_TICKERS = ['XWHS', 'XWUS', 'XWES'];
   const ACCELERATOR_TICKERS = ['LQQ3', 'CRUD'];
   const RETIRED_TICKERS = new Set(['MIDD', 'SAUS', 'IGLN']);
+  const ACTIVE_TICKERS = new Set([
+    'CSH2', 'VNRT', 'EXCS', 'SJPA', 'VERX',
+    'XWHS', 'XWUS', 'XWES', 'SGLN', 'LQQ3', 'CRUD'
+  ]);
 
   // --- UK (England & Wales) / London Stock Exchange 全日休市銀行假期表 (2025-2027) ---
   // 註：聖誕前夕 (12/24) 與除夕 (12/31) 為 LSE 半日市 (12:30 提早收市)，仍計為交易日。
@@ -134,16 +138,20 @@
 
     const last4 = closes.slice(-4);
     const ma4 = last4.reduce((a, b) => a + b, 0) / last4.length;
-    const last30 = closes.slice(-30);
-    const ma30 = last30.reduce((a, b) => a + b, 0) / last30.length;
+    const ma30 = closes.length >= 30
+      ? closes.slice(-30).reduce((a, b) => a + b, 0) / 30
+      : null;
     const ma200 = closes.length >= 200
       ? closes.slice(-200).reduce((a, b) => a + b, 0) / 200
       : null;
 
-    const last20 = closes.slice(-20);
-    const rolling20Max = Math.max(...last20);
     const latestClose = closes[closes.length - 1];
-    const dd20Pct = rolling20Max > 0 ? ((latestClose / rolling20Max) - 1) * 100 : 0;
+    let dd20Pct = null;
+    if (closes.length >= 20) {
+      const last20 = closes.slice(-20);
+      const rolling20Max = Math.max(...last20);
+      dd20Pct = rolling20Max > 0 ? Number((((latestClose / rolling20Max) - 1) * 100).toFixed(2)) : 0;
+    }
 
     const gains = [];
     const losses = [];
@@ -180,9 +188,9 @@
       rsi2: Number(rsi2.toFixed(2)),
       rsi14: Number(rsi14.toFixed(2)),
       ma4: Number(ma4.toFixed(4)),
-      ma30: Number(ma30.toFixed(4)),
+      ma30: ma30 !== null ? Number(ma30.toFixed(4)) : null,
       ma200: ma200 !== null ? Number(ma200.toFixed(4)) : null,
-      dd20Pct: Number(dd20Pct.toFixed(2))
+      dd20Pct
     };
   }
 
@@ -215,7 +223,82 @@
       dailyByDay.set(dayKey, c);
     }
 
-    return Array.from(dailyByDay.values());
+    return Array.from(dailyByDay.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, closeVal]) => closeVal);
+  }
+
+  // --- CSV / 剪貼簿匯入純函數工具 (支援雙引號含千分位逗號、安全 LSE 代號標準化、精準均價/成本判別) ---
+  function parseCsvLine(line) {
+    if (typeof line !== 'string') return [];
+    const cols = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (line[i + 1] === '"') {
+            cur += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          cur += ch;
+        }
+      } else {
+        if (ch === '"' && cur.trim() === '') {
+          cur = '';
+          inQuotes = true;
+        } else if (ch === ',' || ch === '\t' || ch === ';') {
+          cols.push(cur.trim());
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+    }
+    cols.push(cur.trim());
+    return cols;
+  }
+
+  function parseNumericField(raw) {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+    if (typeof raw !== 'string') return NaN;
+    const cleaned = raw.trim().replace(/^[£$€]\s*/, '').replace(/,/g, '');
+    if (!cleaned) return NaN;
+    return parseFloat(cleaned);
+  }
+
+  function normalizeTickerSymbol(rawSymbol, knownTickers = ACTIVE_TICKERS) {
+    if (!rawSymbol || typeof rawSymbol !== 'string') return '';
+    let sym = rawSymbol.trim().toUpperCase();
+    if (sym.endsWith('.L')) {
+      sym = sym.slice(0, -2);
+    }
+    if (sym === 'GBP' || sym === 'CASH') return sym;
+    const knownSet = knownTickers instanceof Set ? knownTickers : new Set(knownTickers || []);
+    if (knownSet.has(sym)) return sym;
+    if (sym.endsWith('L') && knownSet.has(sym.slice(0, -1))) {
+      return sym.slice(0, -1);
+    }
+    return sym;
+  }
+
+  function resolveCsvCostAndAvg(pos, costOrAvg, mktPrice, fallbackPrice) {
+    if (!Number.isFinite(costOrAvg) || costOrAvg <= 0) return null;
+    const refPrice = (Number.isFinite(mktPrice) && mktPrice > 0)
+      ? mktPrice
+      : (Number.isFinite(fallbackPrice) && fallbackPrice > 0 ? fallbackPrice : 0);
+    // 預設第 3 欄為均價 (avgPrice)；僅在股數 > 1 且有參考價、數值 > 參考價 2 倍且除以股數更貼近參考價時才視為總成本 (costBasis)
+    if (pos > 1 && refPrice > 0 && costOrAvg > refPrice * 2) {
+      const impliedAvg = costOrAvg / pos;
+      if (Math.abs(impliedAvg - refPrice) < Math.abs(costOrAvg - refPrice)) {
+        return { avgPrice: impliedAvg, costBasis: costOrAvg };
+      }
+    }
+    return { avgPrice: costOrAvg, costBasis: pos * costOrAvg };
   }
 
   // --- 各持倉市值與盈虧計算 ---
@@ -295,7 +378,14 @@
       const isMomentumTP = overweightPct >= 1.0 && item.rsi2 > 85 && difference >= 200;
       const isHardDriftTrim = overweightPct >= 2.0 && difference >= 200;
       if (isMomentumTP || isHardDriftTrim) {
-        const estShares = item.price > 0 ? Math.max(1, Math.round(difference / item.price)) : 0;
+        let estShares = item.price > 0 ? Math.max(1, Math.round(difference / item.price)) : 0;
+        // 確保減倉執行股數對應金額符合 RULES.md 最低 £200 門檻，且不超過現有持倉
+        if (item.price > 0 && estShares * item.price < 200) {
+          estShares = Math.ceil(200 / item.price);
+        }
+        if (item.position > 0) {
+          estShares = Math.min(item.position, estShares);
+        }
         const estProceeds = estShares * item.price;
         step1CoreExitProceeds += estProceeds;
         coreTakeProfitMap[item.ticker] = {
@@ -389,14 +479,16 @@
             exitProceeds: lqq3Item.mktVal
           };
         } else if ((isReturnTP || isVnrtOverboughtTP) && !accelConfig.lqq3Tp1Executed) {
-          const halfVal = lqq3Item.mktVal * 0.5;
+          const sellShares = Math.min(lqq3Item.position, Math.max(1, Math.ceil(lqq3Item.position / 2)));
+          const halfVal = sellShares * lqq3Item.price;
           step1AccelExitProceeds += halfVal;
           const reason = isReturnTP ? `+${fmtNum(lqq3Item.pnlPct, 1)}%` : `VNRT RSI>85 & +${fmtNum(lqq3Item.pnlPct, 1)}%`;
           accelExitSignals.LQQ3 = {
             code: 'TAKE_PROFIT',
-            label: `🎯 觸發止賺 (${reason}) → 沽50%回CSH2 + 移平手止損`,
+            label: `🎯 觸發止賺 (${reason}) → 沽50% (~${fmtNum(sellShares, 0)}股) 回CSH2 + 移平手止損`,
             color: 'bg-emerald-600 text-white font-bold animate-pulse',
-            exitProceeds: halfVal
+            exitProceeds: halfVal,
+            estShares: sellShares
           };
         } else if (lqq3DaysHeld >= 15) {
           accelExitSignals.LQQ3 = {
@@ -468,7 +560,7 @@
     const buyRsiThreshold = effectiveLadderTier === 'TIGHTENED' ? 5 : 15;
     const buyMinGapGbp = effectiveLadderTier === 'TIGHTENED' ? 300 : 200;
 
-    // 評估三個板塊盾牌狀態 (XWHS, XWUS, XWES)
+    // 評估三個板塊盾牌狀態 (XWHS, XWUS, XWES) — 缺少 MA200 時採 Fail-Closed (WAIT_DATA) 暫停機械買入
     const shieldStatusMap = {};
     SECTOR_SHIELD_TICKERS.forEach(t => {
       const item = byTicker[t];
@@ -477,7 +569,9 @@
       const deepBearLine = hasMa200 ? item.ma200 * 0.85 : null;
       const isDeepBear = Boolean(hasMa200 && item.price < deepBearLine);
       const isBelowMa200 = Boolean(hasMa200 && item.price < item.ma200);
-      const effectiveBelowCount = isBelowMa200 ? (st.belowMa200Buys || 0) : 0;
+      const effectiveBelowCount = hasMa200
+        ? (isBelowMa200 ? (st.belowMa200Buys || 0) : 0)
+        : (st.belowMa200Buys || 0);
       const isMax2Locked = Boolean(isBelowMa200 && effectiveBelowCount >= 2);
       const cooldownElapsed = st.lastBuyDate
         ? calcTradingDays(st.lastBuyDate, asOfDate, holidays)
@@ -486,7 +580,8 @@
       const isCooldownLocked = cooldownRem > 0;
 
       let lockReason = null;
-      if (isDeepBear) lockReason = 'DEEP_BEAR';
+      if (!hasMa200) lockReason = 'WAIT_DATA';
+      else if (isDeepBear) lockReason = 'DEEP_BEAR';
       else if (isCooldownLocked) lockReason = 'COOLDOWN';
       else if (isMax2Locked) lockReason = 'MAX_2_BELOW_MA200';
 
@@ -505,7 +600,7 @@
       };
     });
 
-    // 篩選符合條件之 Core 買入候選，並依 15.0% 硬底線預算分配 (優先最低 RSI(2)，其次最大缺口)
+    // 篩選符合條件之 Core 買入候選，並依 15.0% 硬底線預算及動態 17.5% 階梯逐筆分配 (優先最低 RSI(2)，其次最大缺口)
     const csh2HardFloorGbp = totalNAV * 0.15;
     let remainingCoreBuyBudget = Math.max(0, csh2AfterStep1 - csh2HardFloorGbp);
 
@@ -534,11 +629,41 @@
 
     coreBuyCandidates.forEach(({ item, gap }) => {
       if (item.price <= 0) return;
-      if (remainingCoreBuyBudget < buyMinGapGbp) {
+      const liveCsh2Val = Math.max(0, csh2AfterStep1 - totalCoreBuySpend);
+      const liveCsh2Pct = totalNAV > 0 ? (liveCsh2Val / totalNAV) * 100 : 0;
+      const liveTier = liveCsh2Pct < 15.0 ? 'CIRCUIT_BREAKER' : (liveCsh2Pct < 17.5 ? 'TIGHTENED' : 'NORMAL');
+      const liveRsiLimit = liveTier === 'TIGHTENED' ? 5 : 15;
+      const liveMinGap = liveTier === 'TIGHTENED' ? 300 : 200;
+
+      if (liveTier === 'CIRCUIT_BREAKER') {
         coreBuyAllocationMap[item.ticker] = {
           blockedByFloor: true,
+          filteredByTightened: false,
           estShares: 0,
-          spend: 0
+          spend: 0,
+          tierUsed: liveTier
+        };
+        return;
+      }
+
+      if (liveTier === 'TIGHTENED' && !(item.rsi2 < liveRsiLimit && gap >= liveMinGap)) {
+        coreBuyAllocationMap[item.ticker] = {
+          blockedByFloor: false,
+          filteredByTightened: true,
+          estShares: 0,
+          spend: 0,
+          tierUsed: liveTier
+        };
+        return;
+      }
+
+      if (remainingCoreBuyBudget < liveMinGap) {
+        coreBuyAllocationMap[item.ticker] = {
+          blockedByFloor: true,
+          filteredByTightened: false,
+          estShares: 0,
+          spend: 0,
+          tierUsed: liveTier
         };
         return;
       }
@@ -552,8 +677,10 @@
       if (estShares <= 0) {
         coreBuyAllocationMap[item.ticker] = {
           blockedByFloor: true,
+          filteredByTightened: false,
           estShares: 0,
-          spend: 0
+          spend: 0,
+          tierUsed: liveTier
         };
         return;
       }
@@ -565,9 +692,11 @@
 
       coreBuyAllocationMap[item.ticker] = {
         blockedByFloor: false,
+        filteredByTightened: false,
         wasCapped,
         estShares,
-        spend: actualSpend
+        spend: actualSpend,
+        tierUsed: liveTier
       };
     });
 
@@ -665,22 +794,27 @@
       let signal = { code: 'HOLD', label: '⏸️ 按兵不動', color: 'bg-slate-800 text-slate-300' };
 
       if (item.ticker === 'CSH2') {
-        if (currentLadderTier === 'CIRCUIT_BREAKER') {
+        const tierTransition = currentLadderTier !== effectiveLadderTier
+          ? ` (${fmtNum(csh2Pct, 1)}%→${fmtNum(csh2PctAfterStep1, 1)}% 回補後)`
+          : '';
+        if (effectiveLadderTier === 'CIRCUIT_BREAKER') {
           signal = {
             code: 'CIRCUIT_BREAKER',
             label: '🚨 硬斷路器 (<15.0%・全面停買)',
             color: 'bg-rose-600 text-white font-bold animate-pulse'
           };
-        } else if (currentLadderTier === 'TIGHTENED') {
+        } else if (effectiveLadderTier === 'TIGHTENED') {
           signal = {
             code: 'TIGHTENED',
-            label: '⚠️ 收緊防禦 (15–17.5%・暫停加速器)',
+            label: `⚠️ 收緊防禦 (15–17.5%・暫停加速器${tierTransition})`,
             color: 'bg-amber-600 text-white font-bold'
           };
         } else {
           signal = {
             code: 'NORMAL_POOL',
-            label: `🛡️ 正常彈藥池 (${fmtNum(csh2Pct, 1)}% NAV)`,
+            label: tierTransition
+              ? `🛡️ 正常彈藥池${tierTransition}`
+              : `🛡️ 正常彈藥池 (${fmtNum(csh2Pct, 1)}% NAV)`,
             color: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium'
           };
         }
@@ -816,20 +950,32 @@
                 color: 'bg-rose-950/90 text-rose-300 border border-rose-600/60 font-bold'
               };
             }
-          } else if (shield && shield.isCooldownLocked && item.rsi2 < buyRsiThreshold) {
+          } else if (shield && !shield.hasMa200 && item.rsi2 < buyRsiThreshold && gap >= buyMinGapGbp) {
+            signal = {
+              code: 'WAIT_DATA',
+              label: '⏳ 待同步 MA200 (暫停板塊買入)',
+              color: 'bg-slate-800 text-slate-400 border border-slate-700'
+            };
+          } else if (shield && shield.isCooldownLocked && item.rsi2 < buyRsiThreshold && gap >= buyMinGapGbp) {
             signal = {
               code: 'SHIELD_COOLDOWN',
               label: `❄️ 盾牌冷卻中 (尚餘 ${shield.cooldownRem} 交易日)`,
               color: 'bg-cyan-950/80 text-cyan-300 border border-cyan-700/50'
             };
-          } else if (shield && shield.isMax2Locked && item.rsi2 < buyRsiThreshold) {
+          } else if (shield && shield.isMax2Locked && item.rsi2 < buyRsiThreshold && gap >= buyMinGapGbp) {
             signal = {
               code: 'SHIELD_MAX2',
               label: '🔒 MA200下已滿2次買入 (待收復重置)',
               color: 'bg-amber-950/80 text-amber-300 border border-amber-600/50'
             };
           } else if (buyAlloc) {
-            if (buyAlloc.blockedByFloor) {
+            if (buyAlloc.filteredByTightened) {
+              signal = {
+                code: 'TIGHTENED_FILTER',
+                label: '🛡️ 連買觸及收緊防禦 (15–17.5% 須 RSI<5 & -£300)',
+                color: 'bg-slate-800 text-amber-300 border border-amber-700/40'
+              };
+            } else if (buyAlloc.blockedByFloor) {
               signal = {
                 code: 'FLOOR_BLOCKED',
                 label: '⚠️ 買入受限 (將觸及 CSH2 15% 硬底線)',
@@ -841,7 +987,7 @@
                 label: `🟢 限額買入 ~${buyAlloc.estShares} 股 (守15%底線)`,
                 color: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold'
               };
-            } else if (effectiveLadderTier === 'TIGHTENED') {
+            } else if (buyAlloc.tierUsed === 'TIGHTENED' || effectiveLadderTier === 'TIGHTENED') {
               signal = {
                 code: 'BUY_TIGHTENED',
                 label: `🟡 防禦極端買入 ~${buyAlloc.estShares} 股 (RSI<5)`,
@@ -925,6 +1071,7 @@
     SECTOR_SHIELD_TICKERS,
     ACCELERATOR_TICKERS,
     RETIRED_TICKERS,
+    ACTIVE_TICKERS,
     UK_BANK_HOLIDAYS,
     parseUtcDateMs,
     formatUtcDateStr,
@@ -935,6 +1082,10 @@
     fmtNum,
     computeExcelIndicators,
     extractCompletedDailyCloses,
+    parseCsvLine,
+    parseNumericField,
+    normalizeTickerSymbol,
+    resolveCsvCostAndAvg,
     calculateHoldingsMetrics,
     evaluate
   };
