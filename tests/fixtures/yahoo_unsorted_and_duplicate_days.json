@@ -1,0 +1,34 @@
+{
+  "name": "yahoo_unsorted_and_duplicate_days",
+  "description": "Unsorted timestamps and same-day duplicates with non-zero gmtoffset",
+  "now_ts": 1795026600,
+  "result": {
+    "meta": {
+      "gmtoffset": 3600,
+      "currentTradingPeriod": {
+        "regular": {
+          "start": 1795075200,
+          "end": 1795105800
+        }
+      }
+    },
+    "timestamp": [
+      1794933000,
+      1794846600,
+      1795019400,
+      1794846660
+    ],
+    "indicators": {
+      "quote": [
+        {
+          "close": [
+            202.0,
+            200.0,
+            205.5,
+            201.25
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "name": "yahoo_nulls_and_invalid",
+  "description": "Filters null, zero, and negative closes while preserving valid completed bars",
+  "now_ts": 1795023000,
+  "result": {
+    "meta": {
+      "gmtoffset": 0,
+      "currentTradingPeriod": {
+        "regular": {
+          "start": 1795075200,
+          "end": 1795105800
+        }
+      }
+    },
+    "timestamp": [
+      1794673800,
+      1794760200,
+      1794846600,
+      1794933000,
+      1795019400
+    ],
+    "indicators": {
+      "quote": [
+        {
+          "close": [
+            145.1,
+            null,
+            0,
+            -12.3,
+            150.4
+          ]
+        }
+      ]
+    }
+  }
+}

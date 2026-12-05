@@ -1,0 +1,23 @@
+{
+  "name": "yahoo_no_timestamps",
+  "description": "Fallback when timestamp array is empty: filters positive finite closes in order",
+  "now_ts": 1795019400,
+  "result": {
+    "meta": {},
+    "timestamp": [],
+    "indicators": {
+      "quote": [
+        {
+          "close": [
+            99.5,
+            null,
+            0,
+            -1.0,
+            100.25,
+            101.0
+          ]
+        }
+      ]
+    }
+  }
+}

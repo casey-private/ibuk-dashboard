@@ -1,0 +1,33 @@
+{
+  "name": "yahoo_open_session",
+  "description": "Open trading session (now_ts < regular.end): must exclude intraday bar >= regular.start",
+  "now_ts": 1795003200,
+  "result": {
+    "meta": {
+      "gmtoffset": 0,
+      "regularMarketPrice": 152.75,
+      "currentTradingPeriod": {
+        "regular": {
+          "start": 1794988800,
+          "end": 1795019400
+        }
+      }
+    },
+    "timestamp": [
+      1794846600,
+      1794933000,
+      1795003200
+    ],
+    "indicators": {
+      "quote": [
+        {
+          "close": [
+            148.2,
+            149.6,
+            152.75
+          ]
+        }
+      ]
+    }
+  }
+}

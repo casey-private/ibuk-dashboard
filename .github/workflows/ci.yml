@@ -105,3 +105,34 @@ jobs:
           fi
           echo "Running node --test on ${#test_files[@]} file(s)..."
           node --test "${test_files[@]}"
+
+  parity:
+    name: Python / JS parity tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Compile-check parity tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t py_files < <(find tests/parity -type f -name '*.py' | sort)
+          python3 -m py_compile "${py_files[@]}"
+
+      - name: Run Python / JS parity tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -v tests/parity
