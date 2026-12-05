@@ -93,6 +93,27 @@ describe('computeExcelIndicators', () => {
     assert.equal(res.rsi2, Number(expectedRsi2.toFixed(2)));
     assert.equal(res.rsi14, Number(expectedRsi14.toFixed(2)));
   });
+  it('returns null for dd20Pct when <20 bars and null for ma30 when <30 bars (F8 parity)', () => {
+    const closes18 = Array.from({ length: 18 }, (_, i) => 100 + i);
+    const res18 = computeExcelIndicators(closes18);
+    assert.ok(res18);
+    assert.equal(res18.ma30, null);
+    assert.equal(res18.dd20Pct, null);
+    assert.equal(res18.ma200, null);
+
+    const closes25 = Array.from({ length: 25 }, (_, i) => 100 + i);
+    const res25 = computeExcelIndicators(closes25);
+    assert.ok(res25);
+    assert.equal(res25.ma30, null);
+    assert.equal(res25.dd20Pct, 0);
+    assert.equal(res25.ma200, null);
+
+    const closes30 = Array.from({ length: 30 }, (_, i) => 100 + i);
+    const res30 = computeExcelIndicators(closes30);
+    assert.ok(res30);
+    assert.equal(res30.ma30, 114.5);
+    assert.equal(res30.dd20Pct, 0);
+  });
 });
 
 describe('extractCompletedDailyCloses', () => {
@@ -139,6 +160,18 @@ describe('extractCompletedDailyCloses', () => {
     };
 
     assert.deepEqual(extractCompletedDailyCloses(result, day3 + 3600), [101.5]);
+  });
+
+  it('returns daily closes in chronological order even if Yahoo timestamps arrive unordered', () => {
+    const d1 = Date.UTC(2026, 11, 1, 16, 30) / 1000;
+    const d2 = Date.UTC(2026, 11, 2, 16, 30) / 1000;
+    const d3 = Date.UTC(2026, 11, 3, 16, 30) / 1000;
+    const result = {
+      meta: { gmtoffset: 0 },
+      timestamp: [d3, d1, d2],
+      indicators: { quote: [{ close: [103, 101, 102] }] }
+    };
+    assert.deepEqual(extractCompletedDailyCloses(result, d3 + 3600), [101, 102, 103]);
   });
 
   it('respects gmtoffset when grouping bars into exchange-local calendar days', () => {

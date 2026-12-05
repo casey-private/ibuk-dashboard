@@ -141,14 +141,14 @@ describe('RULES.md §3 — CSH2 Two-Tier Buy Ladder & 15% Hard Floor', () => {
 
   it('15.0% hard floor caps single buy and blocks subsequent buys (lowest RSI first)', () => {
     // NAV = £100,000; CSH2 = £18,000 (18.0% -> NORMAL, £3,000 above 15% floor)
-    // EXCS: gap £2,500, RSI=5 (priority 1) -> buys £2,500 (remaining floor budget £500)
-    // VNRT: gap £1,000, RSI=10 (priority 2) -> capped to £500 (5 shares @ £100 -> BUY_CAPPED)
-    // SJPA: gap £500, RSI=12 (priority 3) -> FLOOR_BLOCKED (0 budget left)
+    // EXCS: gap £2,500, RSI=2 (priority 1) -> buys £2,500 (drops CSH2 to 15.5% TIGHTENED, £500 above floor)
+    // VNRT: gap £1,000, RSI=4 (priority 2, passes TIGHTENED RSI<5 & gap>=£300) -> capped to £500 (5 shares @ £100 -> BUY_CAPPED)
+    // SJPA: gap £500, RSI=4.5 (priority 3) -> FLOOR_BLOCKED (0 budget left)
     const holdings = makeBaselineHoldings({
       CSH2: { position: 3600 }, // £18,000
-      EXCS: { position: 950, rsi2: 5 }, // £9,500 (gap £2,500)
-      VNRT: { position: 190, rsi2: 10 }, // £19,000 (gap £1,000)
-      SJPA: { position: 190, rsi2: 12 } // £9,500 (gap £500)
+      EXCS: { position: 950, rsi2: 2 }, // £9,500 (gap £2,500)
+      VNRT: { position: 190, rsi2: 4 }, // £19,000 (gap £1,000)
+      SJPA: { position: 190, rsi2: 4.5 } // £9,500 (gap £500)
     });
     const res = evaluate({
       holdings,
@@ -163,6 +163,32 @@ describe('RULES.md §3 — CSH2 Two-Tier Buy Ladder & 15% Hard Floor', () => {
     assert.equal(rowOf(res, 'SJPA').signal.code, 'FLOOR_BLOCKED');
     assert.equal(res.totalCoreBuySpend, 3000);
     assert.equal(res.postCoreCsh2Pct, 15.0);
+  });
+
+  it('F3: re-evaluates 17.5% Tightened Defense tier dynamically across sequential Core buys', () => {
+    // NAV = £100,000; CSH2 = £18,000 (18.0% -> NORMAL)
+    // Priority 1: SJPA RSI=3, gap £1,500 -> BUY £1,500 (CSH2 drops to 16.5% -> now TIGHTENED!)
+    // Priority 2: EXCS RSI=4, gap £500 -> passes TIGHTENED (RSI<5 & gap>=£300) -> BUY_TIGHTENED £500 (CSH2 -> 16.0%)
+    // Priority 3: VNRT RSI=12, gap £1,000 -> filtered by TIGHTENED (RSI>=5) -> TIGHTENED_FILTER (NOT bought!)
+    const holdings = makeBaselineHoldings({
+      CSH2: { position: 3600 }, // £18,000
+      SJPA: { position: 170, rsi2: 3 }, // £8,500 (gap £1,500)
+      EXCS: { position: 1150, rsi2: 4 }, // £11,500 (gap £500)
+      VNRT: { position: 190, rsi2: 12 } // £19,000 (gap £1,000)
+    });
+    const res = evaluate({
+      holdings,
+      freeCash: 10000, // NAV = £100,000
+      sectorShieldState: defaultShieldState(),
+      accelConfig: defaultAccelConfig(),
+      asOfDate: '2026-12-04'
+    });
+
+    assert.equal(rowOf(res, 'SJPA').signal.code, 'BUY');
+    assert.equal(rowOf(res, 'EXCS').signal.code, 'BUY_TIGHTENED');
+    assert.equal(rowOf(res, 'VNRT').signal.code, 'TIGHTENED_FILTER');
+    assert.equal(res.totalCoreBuySpend, 2000);
+    assert.equal(res.postCoreCsh2Pct, 16.0);
   });
 });
 
@@ -192,6 +218,26 @@ describe('RULES.md §3 — Core Take-Profit & Priority Order (Step 1 -> Step 2 -
     assert.equal(res.step1CoreExitProceeds, 1200 + 2500);
   });
 
+  it('F6: ensures Core TP integer share count executes >= £200 on high-priced ETFs like VNRT', () => {
+    // Small NAV = £10,000; VNRT target 20% (£2,000), price £137.78, hold 16 shares (£2,204.48, +2.04% overweight, diff £204.48 >= £200)
+    // Math.round(204.48 / 137.78) = 1 (£137.78 < £200), so must ceil to 2 shares (£275.56 >= £200)
+    const holdings = [
+      { ticker: 'CSH2', targetPct: 20, position: 500, avgPrice: 5, price: 5, costBasis: 2500, rsi2: 50, ma200: 5, dd20Pct: 0 },
+      { ticker: 'VNRT', targetPct: 20, position: 16, avgPrice: 120, price: 137.78, costBasis: 1920, rsi2: 50, ma200: 130, dd20Pct: 0 }
+    ];
+    const res = evaluate({
+      holdings,
+      freeCash: 5295.52, // NAV = £10,000
+      sectorShieldState: defaultShieldState(),
+      accelConfig: defaultAccelConfig(),
+      asOfDate: '2026-12-04'
+    });
+
+    assert.equal(rowOf(res, 'VNRT').signal.code, 'TAKE_PROFIT');
+    assert.match(rowOf(res, 'VNRT').signal.label, /~2 股/);
+    assert.equal(Number(res.step1CoreExitProceeds.toFixed(2)), 275.56);
+  });
+
   it('enforces anti-churn £200 minimum on small portfolios (WATCH_TP)', () => {
     // Small NAV = £5,000; VNRT target £1,000 (20%), hold £1,120 (22.4%, +2.4% overweight, but diff £120 < £200)
     const holdings = [
@@ -210,7 +256,7 @@ describe('RULES.md §3 — Core Take-Profit & Priority Order (Step 1 -> Step 2 -
     assert.equal(res.step1CoreExitProceeds, 0);
   });
 
-  it('Step 1 TP proceeds lift CSH2 before Step 2 Core Buy and Step 3 Accelerator checks', () => {
+  it('Step 1 TP proceeds lift CSH2 before Step 2 Core Buy and Step 3 Accelerator checks (F5 consistent CSH2 row)', () => {
     // NAV = £100,000; Current CSH2 = £14,500 (14.5% -> CIRCUIT_BREAKER)
     // EXCS overweight +8% (£20,000 vs £12,000) -> Step 1 sells £8,000 -> csh2AfterStep1 = £22,500 (22.5% NORMAL!)
     // VNRT underweight £1,000, RSI=8 -> Step 2 buys £1,000 -> postCoreCsh2 = £21,500 (21.5% -> 1 accel shot!)
@@ -231,6 +277,9 @@ describe('RULES.md §3 — Core Take-Profit & Priority Order (Step 1 -> Step 2 -
 
     assert.equal(res.currentLadderTier, 'CIRCUIT_BREAKER');
     assert.equal(res.effectiveLadderTier, 'NORMAL');
+    // F5: CSH2 row displays effective tier with pre->post transition instead of contradicting Core BUY
+    assert.equal(rowOf(res, 'CSH2').signal.code, 'NORMAL_POOL');
+    assert.match(rowOf(res, 'CSH2').signal.label, /14\.5%→22\.5%/);
     assert.equal(res.step1CoreExitProceeds, 8000);
     assert.equal(res.csh2PctAfterStep1, 22.5);
     assert.equal(rowOf(res, 'VNRT').signal.code, 'BUY');
@@ -336,6 +385,47 @@ describe('RULES.md §3 — Sector Shield 3-Layer Anti-Falling-Knife Lock', () =>
     assert.equal(aboveMa.shieldStatusMap.XWES.isMax2Locked, false);
     assert.equal(rowOf(aboveMa, 'XWES').signal.code, 'BUY');
   });
+
+  it('F1: fails CLOSED (WAIT_DATA) when MA200 is missing on a Sector Shield and preserves belowMa200Buys', () => {
+    const shieldState = defaultShieldState({
+      XWHS: { lastBuyDate: '', belowMa200Buys: 1 }
+    });
+    const res = evaluate({
+      holdings: makeBaselineHoldings({
+        CSH2: { position: 5200 },
+        XWHS: { position: 100, price: 50, ma200: null, rsi2: 5 } // gap £1,000, missing MA200
+      }),
+      freeCash: 0,
+      sectorShieldState: shieldState,
+      accelConfig: defaultAccelConfig(),
+      asOfDate: '2026-12-04'
+    });
+    assert.equal(res.shieldStatusMap.XWHS.hasMa200, false);
+    assert.equal(res.shieldStatusMap.XWHS.lockReason, 'WAIT_DATA');
+    assert.equal(res.shieldStatusMap.XWHS.effectiveBelowCount, 1);
+    assert.equal(rowOf(res, 'XWHS').signal.code, 'WAIT_DATA');
+    assert.equal(res.totalCoreBuySpend, 0);
+  });
+
+  it('F10: does not flash SHIELD_COOLDOWN or SHIELD_MAX2 when underweight gap is below minimum £200 threshold', () => {
+    const shieldState = defaultShieldState({
+      XWHS: { lastBuyDate: '2026-12-03', belowMa200Buys: 0 },
+      XWES: { lastBuyDate: '', belowMa200Buys: 2 }
+    });
+    const res = evaluate({
+      holdings: makeBaselineHoldings({
+        CSH2: { position: 5020 }, // £25,100
+        XWHS: { position: 119, price: 50, ma200: 50, rsi2: 8 }, // £5,950 (gap £50 < £200)
+        XWES: { position: 119, price: 50, ma200: 55, rsi2: 8 }  // £5,950 (< MA200, >= 85% MA200, gap £50 < £200)
+      }),
+      freeCash: 0,
+      sectorShieldState: shieldState,
+      accelConfig: defaultAccelConfig(),
+      asOfDate: '2026-12-04'
+    });
+    assert.equal(rowOf(res, 'XWHS').signal.code, 'WATCH_BUY');
+    assert.equal(rowOf(res, 'XWES').signal.code, 'WATCH_BUY');
+  });
 });
 
 describe('RULES.md §3 — Dual-Engine Accelerator Pool (LQQ3 & CRUD)', () => {
@@ -410,11 +500,11 @@ describe('RULES.md §3 — Dual-Engine Accelerator Pool (LQQ3 & CRUD)', () => {
     assert.ok(resBoth.finalPostTradeCsh2Pct >= 17.5);
   });
 
-  it('Standard LQQ3 exits: TP1 (+18% or VNRT RSI>85 & +5% sells 50%), BE stop after TP1, Hard SL <=-20%, 30-TD Time Stop, 15-TD Cooldown', () => {
-    // 1. TP1 via +18% return -> sells 50%
+  it('Standard LQQ3 exits: TP1 (+18% or VNRT RSI>85 & +5% sells integer 50%), BE stop after TP1, Hard SL <=-20%, 30-TD Time Stop, 15-TD Cooldown', () => {
+    // 1. TP1 via +18% return on odd lot (21 shares) -> sells integer Math.ceil(21/2) = 11 shares (F7)
     const tpReturn = evaluate({
       holdings: makeBaselineHoldings({
-        LQQ3: { position: 10, avgPrice: 200, price: 236, costBasis: 2000 } // +18%
+        LQQ3: { position: 21, avgPrice: 200, price: 236, costBasis: 4200 } // +18%
       }),
       freeCash: 0,
       sectorShieldState: defaultShieldState(),
@@ -422,7 +512,23 @@ describe('RULES.md §3 — Dual-Engine Accelerator Pool (LQQ3 & CRUD)', () => {
       asOfDate: '2026-12-04'
     });
     assert.equal(rowOf(tpReturn, 'LQQ3').signal.code, 'TAKE_PROFIT');
-    assert.equal(tpReturn.step1AccelExitProceeds, 1180); // 50% of £2,360
+    assert.equal(rowOf(tpReturn, 'LQQ3').signal.estShares, 11);
+    assert.equal(tpReturn.step1AccelExitProceeds, 11 * 236);
+    assert.match(rowOf(tpReturn, 'LQQ3').signal.label, /~11股/);
+
+    // 1b. TP1 on 1-share lot -> sells 1 integer share (never 0.5)
+    const tpSingleShare = evaluate({
+      holdings: makeBaselineHoldings({
+        LQQ3: { position: 1, avgPrice: 200, price: 236, costBasis: 200 }
+      }),
+      freeCash: 0,
+      sectorShieldState: defaultShieldState(),
+      accelConfig: defaultAccelConfig({ lqq3EntryDate: '2026-12-01' }),
+      asOfDate: '2026-12-04'
+    });
+    assert.equal(rowOf(tpSingleShare, 'LQQ3').signal.code, 'TAKE_PROFIT');
+    assert.equal(rowOf(tpSingleShare, 'LQQ3').signal.estShares, 1);
+    assert.equal(tpSingleShare.step1AccelExitProceeds, 236);
 
     // 2. TP1 via VNRT RSI(2) > 85 & LQQ3 return >= +5%
     const tpVnrt = evaluate({
