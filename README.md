@@ -95,6 +95,7 @@ All price and moving-average fields are normalized to **GBP (`£`)**—GBp-quote
 | `ma30` | `number` | No | 30-day simple moving average in GBP (4 decimal places). |
 | `ma200` | `number` | Yes | 200-day simple moving average in GBP (4 decimal places), or `null` if fewer than 200 completed daily bars are available. |
 | `dd20Pct` | `number` | No | Percentage drawdown from the rolling 20-trading-day highest close: `((close / max20) - 1) * 100` (e.g., `-4.5` means `-4.50%`, 2 decimal places). |
+| `lastBarDate` | `string` (optional) | Yes | UTC date (`"YYYY-MM-DD"`) of the latest completed T-1 official daily close bar used to compute the indicators above. Omitted if bar timestamps are unavailable. |
 
 ### Illustrative Example (Synthetic Placeholder Values)
 
@@ -123,7 +124,8 @@ All price and moving-average fields are normalized to **GBP (`£`)**—GBp-quote
       "ma4": 52.1,
       "ma30": 51.4,
       "ma200": 49.8,
-      "dd20Pct": -1.25
+      "dd20Pct": -1.25,
+      "lastBarDate": "2026-01-14"
     }
   }
 }

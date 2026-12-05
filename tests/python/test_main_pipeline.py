@@ -263,6 +263,36 @@ class TestMainPipeline(unittest.TestCase):
 
         self.assertEqual(captured_kwargs.get("gbp_usd"), 1.2654)
 
+    def test_main_writes_optional_last_bar_date_from_yahoo_chart(self):
+        prev = _sample_prev_data()
+        # 20 bars ending 2026-12-03 08:00:00 UTC (1796284800)
+        end_ts = 1796284800
+        timestamps = [end_ts - (19 - i) * 86400 for i in range(20)]
+        closes = [100.0] * 20
+        yahoo_payload = json.dumps({
+            "chart": {
+                "result": [{
+                    "meta": {"gmtoffset": 0},
+                    "timestamp": timestamps,
+                    "indicators": {"quote": [{"close": closes}]},
+                }]
+            }
+        })
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_path = os.path.join(tmpdir, "data.json")
+            with open(data_path, "w", encoding="utf-8") as f:
+                json.dump(prev, f)
+            with mock.patch.object(sp, "fetch_ibkr_flex_positions", return_value=(prev["ibkrPositions"], 250.0, None)), \
+                 mock.patch.object(sp, "fetch_yahoo_fx_rate", return_value=1.25), \
+                 mock.patch.object(sp, "http_get_text", return_value=yahoo_payload):
+                sp.main(data_path=data_path)
+            with open(data_path, "r", encoding="utf-8") as f:
+                out = json.load(f)
+
+        self.assertEqual(out["marketData"]["VNRT"]["lastBarDate"], "2026-12-03")
+        self.assertEqual(out["marketData"]["CSH2"]["lastBarDate"], "2026-12-03")
+
 
 if __name__ == "__main__":
     unittest.main()

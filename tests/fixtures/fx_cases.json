@@ -1,0 +1,124 @@
+{
+  "description": "Shared test cases for Python extract_latest_fx_rate <-> JS extractLatestFxRate parity",
+  "cases": [
+    {
+      "name": "spot_24h_unclosed",
+      "expected": 1.3142,
+      "result": {
+        "meta": {
+          "regularMarketPrice": 1.3142,
+          "chartPreviousClose": 1.29,
+          "currentTradingPeriod": {
+            "regular": {
+              "start": 1796342400,
+              "end": 1796428740
+            }
+          }
+        },
+        "timestamp": [1796256000, 1796342400],
+        "indicators": {
+          "quote": [
+            {
+              "close": [1.28, 1.3125]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "spot_numeric_string",
+      "expected": 1.3145,
+      "result": {
+        "meta": {
+          "regularMarketPrice": " 1.3145 ",
+          "chartPreviousClose": 1.28
+        },
+        "indicators": {
+          "quote": [
+            {
+              "close": [1.29]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "fallback_latest_close_skipping_trailing_invalid",
+      "expected": 1.3055,
+      "result": {
+        "meta": {
+          "regularMarketPrice": 0,
+          "chartPreviousClose": 1.27
+        },
+        "timestamp": [1000, 90000, 180000, 270000],
+        "indicators": {
+          "quote": [
+            {
+              "close": [1.29, 1.3055, null, -0.5]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "fallback_chart_previous_close",
+      "expected": 1.2777,
+      "result": {
+        "meta": {
+          "regularMarketPrice": -1.2,
+          "chartPreviousClose": 1.2777,
+          "previousClose": 1.2666
+        },
+        "indicators": {
+          "quote": [
+            {
+              "close": [null, 0, -2.5]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "fallback_previous_close",
+      "expected": 1.2666,
+      "result": {
+        "meta": {
+          "regularMarketPrice": false,
+          "chartPreviousClose": 0,
+          "previousClose": 1.2666
+        },
+        "indicators": {
+          "quote": []
+        }
+      }
+    },
+    {
+      "name": "all_invalid_booleans_and_strings",
+      "expected": null,
+      "result": {
+        "meta": {
+          "regularMarketPrice": true,
+          "chartPreviousClose": "not-a-number",
+          "previousClose": -1
+        },
+        "indicators": {
+          "quote": [
+            {
+              "close": [false, "", null, 0]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "empty_object",
+      "expected": null,
+      "result": {}
+    },
+    {
+      "name": "null_result",
+      "expected": null,
+      "result": null
+    }
+  ]
+}

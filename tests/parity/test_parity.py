@@ -17,6 +17,7 @@ from scripts import sync_portfolio  # noqa: E402
 
 NODE_PARITY_SCRIPT = r"""
 const fs = require('fs');
+const vm = require('vm');
 const engine = require(process.argv[1]);
 
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -38,6 +39,26 @@ if (input.mode === 'indicators') {
 } else if (input.mode === 'closes') {
   const res = engine.extractCompletedDailyCloses(input.result, input.now_ts);
   process.stdout.write(JSON.stringify(res));
+} else if (input.mode === 'fx') {
+  const res = engine.extractLatestFxRate(input.result);
+  process.stdout.write(JSON.stringify(res));
+} else if (input.mode === 'fx_non_finite') {
+  const res = engine.extractLatestFxRate({
+    meta: { regularMarketPrice: NaN, chartPreviousClose: Infinity, previousClose: -Infinity },
+    indicators: { quote: [{ close: [NaN, Infinity] }] },
+  });
+  process.stdout.write(JSON.stringify(res));
+} else if (input.mode === 'lse_meta') {
+  const html = fs.readFileSync(input.indexHtmlPath, 'utf8');
+  const m = /\bconst\s+LSE_TICKER_META\s*=\s*(\{[\s\S]*?\})\s*;/.exec(html);
+  if (!m) {
+    throw new Error('Could not find LSE_TICKER_META in index.html');
+  }
+  const meta = vm.runInNewContext('(' + m[1] + ')');
+  process.stdout.write(JSON.stringify({
+    lseTickerMeta: meta,
+    activeTickers: Array.from(engine.ACTIVE_TICKERS),
+  }));
 } else {
   throw new Error('Unknown mode: ' + input.mode);
 }
@@ -142,6 +163,62 @@ class TestPythonJsParity(unittest.TestCase):
         )
         self.assertEqual(py_closes, [])
         self.assertEqual(js_closes, [])
+
+    def test_fx_rate_parity_across_all_fallback_branches_and_invalid_inputs(self):
+        fx_fixture_path = FIXTURES_DIR / "fx_cases.json"
+        self.assertTrue(fx_fixture_path.is_file(), f"Missing FX fixture: {fx_fixture_path}")
+        cases = json.loads(fx_fixture_path.read_text(encoding="utf-8"))["cases"]
+        self.assertGreaterEqual(len(cases), 6)
+
+        for case in cases:
+            with self.subTest(case=case["name"]):
+                py_rate = sync_portfolio.extract_latest_fx_rate(case["result"])
+                js_rate = run_node_engine({"mode": "fx", "result": case["result"]})
+                self.assertEqual(
+                    py_rate,
+                    js_rate,
+                    f"{case['name']}: Python ({py_rate!r}) != JS ({js_rate!r})",
+                )
+                self.assertEqual(
+                    py_rate,
+                    case["expected"],
+                    f"{case['name']}: expected {case['expected']!r}, got {py_rate!r}",
+                )
+
+    def test_fx_rate_parity_non_finite_values(self):
+        py_rate = sync_portfolio.extract_latest_fx_rate({
+            "meta": {
+                "regularMarketPrice": float("nan"),
+                "chartPreviousClose": float("inf"),
+                "previousClose": float("-inf"),
+            },
+            "indicators": {"quote": [{"close": [float("nan"), float("inf")]}]},
+        })
+        js_rate = run_node_engine({"mode": "fx_non_finite"})
+        self.assertIsNone(py_rate)
+        self.assertIsNone(js_rate)
+
+    def test_lse_assets_parity_with_index_html_meta(self):
+        index_html = REPO_ROOT / "index.html"
+        js_payload = run_node_engine({"mode": "lse_meta", "indexHtmlPath": str(index_html)})
+        js_meta = js_payload["lseTickerMeta"]
+        js_active = set(js_payload["activeTickers"])
+
+        py_assets = {a["ticker"]: a for a in sync_portfolio.LSE_ASSETS}
+        py_active = set(sync_portfolio.ACTIVE_TICKERS)
+
+        self.assertEqual(len(sync_portfolio.LSE_ASSETS), 11)
+        self.assertEqual(len(py_assets), 11)
+        self.assertEqual(py_active, set(py_assets.keys()))
+        self.assertEqual(js_active, set(js_meta.keys()))
+        self.assertEqual(set(py_assets.keys()), set(js_meta.keys()))
+
+        for ticker, py_entry in py_assets.items():
+            with self.subTest(ticker=ticker):
+                js_entry = js_meta[ticker]
+                self.assertEqual(py_entry["yahoo"], js_entry["yahoo"])
+                self.assertEqual(py_entry["is_pence"], js_entry["isPence"])
+                self.assertEqual(py_entry["is_usd"], js_entry["isUsd"])
 
 
 if __name__ == "__main__":

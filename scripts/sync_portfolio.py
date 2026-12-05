@@ -426,7 +426,7 @@ def _as_positive_finite(val):
         return None
     return f if (math.isfinite(f) and f > 0) else None
 
-def extract_completed_daily_closes(result, now_ts=None):
+def extract_completed_daily_closes_with_date(result, now_ts=None):
     """
     Zero Look-Ahead / Close-Price Integrity：
     1. 絕不使用 intraday regularMarketPrice 覆蓋官方收市價。
@@ -434,9 +434,10 @@ def extract_completed_daily_closes(result, now_ts=None):
        若最新交易時段尚未結束 (now_ts < regular.end)，排除屬於該未收市時段 (ts >= regular.start) 之日內 K 線，
        確保所有指標嚴格基於已完成之 T-1 官方日線收市價。
     3. 依交易所當地日曆日期去重並按日期遞增排序，避免同日重複或亂序扭曲 RSI/MA/DD20。
+    回傳 (closes, last_bar_date)，其中 last_bar_date 為最後一根已完成日線之 UTC 日期 (YYYY-MM-DD) 或 None。
     """
     if not result:
-        return []
+        return [], None
     if now_ts is None:
         now_ts = time.time()
 
@@ -456,7 +457,7 @@ def extract_completed_daily_closes(result, now_ts=None):
             c_val = _as_positive_finite(c)
             if c_val is not None:
                 closes.append(c_val)
-        return closes
+        return closes, None
 
     is_session_unclosed = (
         reg_start is not None
@@ -474,9 +475,26 @@ def extract_completed_daily_closes(result, now_ts=None):
         if is_session_unclosed and ts >= reg_start:
             continue
         day_key = int((ts + gmtoffset) // 86400)
-        daily_by_day[day_key] = c_val
+        daily_by_day[day_key] = (c_val, ts)
 
-    return [daily_by_day[d] for d in sorted(daily_by_day)]
+    if not daily_by_day:
+        return [], None
+
+    sorted_days = sorted(daily_by_day)
+    closes = [daily_by_day[d][0] for d in sorted_days]
+    last_ts = daily_by_day[sorted_days[-1]][1]
+    last_bar_date = None
+    if isinstance(last_ts, (int, float)) and not isinstance(last_ts, bool) and math.isfinite(last_ts):
+        try:
+            last_bar_date = datetime.fromtimestamp(last_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+        except (OverflowError, OSError, ValueError):
+            last_bar_date = None
+    return closes, last_bar_date
+
+def extract_completed_daily_closes(result, now_ts=None):
+    """回傳已完成之官方日線收市價陣列（保留既有回傳契約）。"""
+    closes, _ = extract_completed_daily_closes_with_date(result, now_ts=now_ts)
+    return closes
 
 def extract_latest_fx_rate(result):
     """
@@ -504,8 +522,8 @@ def extract_latest_fx_rate(result):
             return prev
     return None
 
-def fetch_yahoo_lse_series(symbol):
-    """直接從伺服器抓取 Yahoo Finance 2 年日線（≥250 交易日供計算 MA200 與 DD20，嚴格零前瞻）"""
+def fetch_yahoo_lse_series_with_date(symbol):
+    """直接從伺服器抓取 Yahoo Finance 2 年日線，回傳 (closes, last_bar_date)"""
     endpoints = [
         f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range=2y&interval=1d",
         f"https://query2.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range=2y&interval=1d",
@@ -516,12 +534,19 @@ def fetch_yahoo_lse_series(symbol):
             raw = http_get_text(url)
             data = json.loads(raw)
             result = data["chart"]["result"][0]
-            closes = extract_completed_daily_closes(result)
+            closes, last_bar_date = extract_completed_daily_closes_with_date(result)
             if closes:
-                return closes
+                return closes, last_bar_date
         except Exception as e:
             last_err = e
     raise last_err or RuntimeError(f"無法抓取 {symbol} 日線數據")
+
+def fetch_yahoo_lse_series(symbol):
+    """直接從伺服器抓取 Yahoo Finance 2 年日線（≥250 交易日供計算 MA200 與 DD20，嚴格零前瞻）"""
+    closes, _ = fetch_yahoo_lse_series_with_date(symbol)
+    return closes
+
+_DEFAULT_FETCH_YAHOO_LSE_SERIES = fetch_yahoo_lse_series
 
 def fetch_yahoo_fx_rate(symbol="GBPUSD=X"):
     """抓取 24 小時外匯即時／最新有效匯率（不受股票未收市日線過濾器影響）"""
@@ -638,7 +663,14 @@ def main(data_path="data.json"):
     for asset in LSE_ASSETS:
         t = asset["ticker"]
         try:
-            closes = fetch_yahoo_lse_series(asset["yahoo"])
+            if fetch_yahoo_lse_series is _DEFAULT_FETCH_YAHOO_LSE_SERIES:
+                closes, last_bar_date = fetch_yahoo_lse_series_with_date(asset["yahoo"])
+            else:
+                fetched = fetch_yahoo_lse_series(asset["yahoo"])
+                if isinstance(fetched, tuple) and len(fetched) == 2:
+                    closes, last_bar_date = fetched
+                else:
+                    closes, last_bar_date = fetched, None
             ind = compute_wilder_indicators(closes)
             if ind:
                 price_gbp = ind["latestRaw"]
@@ -660,7 +692,7 @@ def main(data_path="data.json"):
                     if ma200_gbp is not None:
                         ma200_gbp /= gbp_usd
 
-                market_data[t] = {
+                entry = {
                     "priceGbp": round(price_gbp, 4),
                     "rsi2": ind["rsi2"],
                     "rsi14": ind["rsi14"],
@@ -669,6 +701,9 @@ def main(data_path="data.json"):
                     "ma200": round(ma200_gbp, 4) if ma200_gbp is not None else None,
                     "dd20Pct": ind["dd20Pct"],
                 }
+                if last_bar_date is not None:
+                    entry["lastBarDate"] = last_bar_date
+                market_data[t] = entry
                 ma200_str = f"£{ma200_gbp:.2f}" if ma200_gbp is not None else "N/A"
                 dd20_str = f"{ind['dd20Pct']}%" if ind["dd20Pct"] is not None else "N/A"
                 print(

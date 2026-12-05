@@ -206,6 +206,63 @@ class TestExtractLatestFxRate(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn("range=2y&interval=1d", calls[0])
 
+    def test_extract_completed_daily_closes_with_date_zero_lookahead_and_edges(self):
+        # Empty / None -> ([], None)
+        self.assertEqual(sp.extract_completed_daily_closes_with_date(None), ([], None))
+        self.assertEqual(sp.extract_completed_daily_closes_with_date({}), ([], None))
+
+        # No timestamps -> (closes, None)
+        no_ts = _make_yahoo_result(timestamps=[], closes=[10.0, 11.0])
+        self.assertEqual(sp.extract_completed_daily_closes_with_date(no_ts), ([10.0, 11.0], None))
+
+        # Open session: 2026-12-02 08:00 UTC, 2026-12-03 08:00 UTC, 2026-12-04 08:00 UTC (unclosed)
+        day1 = 1796198400  # 2026-12-02 08:00:00 UTC
+        day2 = day1 + 86400  # 2026-12-03 08:00:00 UTC
+        day3_start = day2 + 86400  # 2026-12-04 08:00:00 UTC
+        day3_end = day3_start + 30600  # 16:30 UTC
+        now_intraday = day3_start + 14400  # 12:00 UTC
+
+        res_open = _make_yahoo_result(
+            timestamps=[day1, day2, day3_start + 14400],
+            closes=[100.0, 102.5, 109.9],
+            reg_start=day3_start,
+            reg_end=day3_end,
+        )
+        closes_open, bar_date_open = sp.extract_completed_daily_closes_with_date(res_open, now_ts=now_intraday)
+        self.assertEqual(closes_open, [100.0, 102.5])
+        self.assertEqual(bar_date_open, "2026-12-03")
+        # Preserve existing extract_completed_daily_closes contract
+        self.assertEqual(sp.extract_completed_daily_closes(res_open, now_ts=now_intraday), [100.0, 102.5])
+
+        # After close -> includes day3
+        closes_closed, bar_date_closed = sp.extract_completed_daily_closes_with_date(res_open, now_ts=day3_end + 3600)
+        self.assertEqual(closes_closed, [100.0, 102.5, 109.9])
+        self.assertEqual(bar_date_closed, "2026-12-04")
+
+        # Unordered timestamps -> picks chronologically latest bar date
+        res_unordered = _make_yahoo_result(
+            timestamps=[day2, day1],
+            closes=[102.5, 100.0],
+        )
+        closes_unord, bar_date_unord = sp.extract_completed_daily_closes_with_date(res_unordered, now_ts=day3_end)
+        self.assertEqual(closes_unord, [100.0, 102.5])
+        self.assertEqual(bar_date_unord, "2026-12-03")
+
+    def test_fetch_yahoo_lse_series_with_date_returns_closes_and_utc_date(self):
+        day1 = 1796198400  # 2026-12-02 08:00:00 UTC
+        day2 = day1 + 86400  # 2026-12-03 08:00:00 UTC
+        payload = json.dumps({
+            "chart": {
+                "result": [
+                    _make_yahoo_result([day1, day2], [100.0, 101.5])
+                ]
+            }
+        })
+        with mock.patch.object(sp, "http_get_text", return_value=payload):
+            closes, last_bar_date = sp.fetch_yahoo_lse_series_with_date("VNRT.L")
+        self.assertEqual(closes, [100.0, 101.5])
+        self.assertEqual(last_bar_date, "2026-12-03")
+
 
 if __name__ == "__main__":
     unittest.main()
