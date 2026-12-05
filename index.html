@@ -29,11 +29,11 @@
       }
     }
   </script>
-  <!-- React 18, ReactDOM 18, Babel Standalone CDN -->
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-  <!-- FontAwesome / Inter Font -->
+  <!-- React 18.3.1, ReactDOM 18.3.1, Babel Standalone 7.26.9 CDN (pinned exact versions) -->
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/@babel/standalone@7.26.9/babel.min.js"></script>
+  <!-- FontAwesome 6.4.0 / Inter Font -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
@@ -61,10 +61,56 @@
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen selection:bg-emerald-500 selection:text-slate-950">
-  <div id="root"></div>
+  <div id="root">
+    <!-- Pure-HTML load-failure fallback (automatically replaced once React mounts) -->
+    <div id="app-load-fallback" style="max-width:640px;margin:56px auto;padding:24px;border-radius:16px;background:#0f172a;border:1px solid #334155;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;line-height:1.6;">
+      <h1 id="app-load-fallback-title" style="margin:0 0 8px;font-size:18px;font-weight:700;color:#f8fafc;">IBUK 量化配置戰情室 v3.0 — 正在啟動儀表板…</h1>
+      <p id="app-load-fallback-desc" style="margin:0 0 14px;font-size:13px;color:#94a3b8;">
+        若頁面停留超過數秒仍未顯示儀表板，代表外部 CDN（React 18.3.1 / ReactDOM / Babel Standalone 7.26.9）或核心引擎腳本（<code>./js/engine.js</code>）未能成功載入。請檢查網絡連線、瀏覽器內容攔截設定，或點擊下方按鈕重新整理。
+      </p>
+      <noscript>
+        <p style="margin:0 0 14px;padding:10px 12px;border-radius:10px;background:#4c0519;border:1px solid #f43f5e;color:#fecdd3;font-size:13px;font-weight:600;">
+          瀏覽器目前停用了 JavaScript，無法啟動量化儀表板。請啟用 JavaScript 後重新載入本頁。
+        </p>
+      </noscript>
+      <button type="button" onclick="window.location.reload()" style="padding:8px 14px;border-radius:8px;border:1px solid #10b981;background:#059669;color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;">
+        重新載入頁面
+      </button>
+    </div>
+  </div>
 
   <!-- Pure Quantitative Rules & Indicator Engine (no build step, also Node-importable) -->
   <script src="./js/engine.js"></script>
+  <script>
+    (function () {
+      function checkRuntimeDeps() {
+        var box = document.getElementById('app-load-fallback');
+        if (!box) return;
+        var missing = [];
+        if (typeof window.React === 'undefined') missing.push('React 18.3.1');
+        if (typeof window.ReactDOM === 'undefined') missing.push('ReactDOM 18.3.1');
+        if (typeof window.Babel === 'undefined') missing.push('Babel Standalone 7.26.9');
+        if (typeof window.IBUKQuantEngine === 'undefined') missing.push('js/engine.js');
+        if (missing.length > 0) {
+          box.style.borderColor = '#f43f5e';
+          box.style.background = '#1f1022';
+          var title = document.getElementById('app-load-fallback-title');
+          var desc = document.getElementById('app-load-fallback-desc');
+          if (title) title.textContent = '⚠️ 儀表板載入失敗 — 缺少必要腳本資源';
+          if (desc) {
+            desc.style.color = '#fecdd3';
+            desc.textContent = '以下外部 CDN 或核心引擎未能載入：' + missing.join('、') + '。這通常由離線狀態、企業防火牆或內容攔截器造成，請檢查連線後重新載入頁面。';
+          }
+        }
+      }
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', checkRuntimeDeps);
+      } else {
+        checkRuntimeDeps();
+      }
+      window.addEventListener('load', checkRuntimeDeps);
+    })();
+  </script>
 
   <script type="text/babel">
     const { useState, useEffect, useMemo } = React;
@@ -79,6 +125,8 @@
       fmtNum,
       computeExcelIndicators,
       extractCompletedDailyCloses,
+      extractLatestFxRate,
+      evaluateDataFreshness,
       parseCsvLine,
       parseNumericField,
       normalizeTickerSymbol,
@@ -402,10 +450,12 @@
     // --- 交易日計算、格式化、Wilder 指標與零前瞻收市價萃取已抽離至 js/engine.js (window.IBUKQuantEngine) ---
 
     // --- 透過多節點 CORS Proxy 抓取 Yahoo Finance 2 年日線 (≥250 交易日計算 MA200 與 DD20) ---
-    async function fetchYahooChartWithFallback(symbol) {
+    async function fetchYahooChartWithFallback(symbol, options = {}) {
+      const range = options.range || '2y';
+      const extract = typeof options.extract === 'function' ? options.extract : null;
       const urls = [
-        `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=2y&interval=1d`,
-        `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=2y&interval=1d`
+        `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${encodeURIComponent(range)}&interval=1d`,
+        `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${encodeURIComponent(range)}&interval=1d`
       ];
       const proxies = [
         (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
@@ -429,6 +479,14 @@
             const result = json?.chart?.result?.[0];
             if (!result) throw new Error('無效報價結構');
 
+            if (extract) {
+              const extracted = extract(result);
+              if (extracted !== null && extracted !== undefined) {
+                return extracted;
+              }
+              throw new Error('無效報價數據');
+            }
+
             const cleanCloses = extractCompletedDailyCloses(result);
             if (cleanCloses.length >= 16) {
               return {
@@ -442,6 +500,17 @@
         }
       }
       throw lastErr || new Error(`無法獲取 ${symbol} 報價`);
+    }
+
+    // --- 透過多節點 CORS Proxy 抓取 24 小時外匯匯率 (與 Python extract_latest_fx_rate 100% 一致) ---
+    async function fetchYahooFxRateWithFallback(symbol = 'GBPUSD=X') {
+      return fetchYahooChartWithFallback(symbol, {
+        range: '5d',
+        extract: (result) => {
+          const rate = extractLatestFxRate(result);
+          return rate !== null && rate > 0 ? rate : null;
+        }
+      });
     }
 
     // --- 手動修改追蹤工具 (獨立儲存於 IBUK_MANUAL_OVERRIDES_V1) ---
@@ -540,7 +609,9 @@
       });
 
       const [latestCloudData, setLatestCloudData] = useState(null);
+      const [cloudLoadState, setCloudLoadState] = useState('loading'); // 'loading' | 'loaded' | 'error'
       const [pendingCloudOverwrite, setPendingCloudOverwrite] = useState(null);
+      const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
       const [activeTab, setActiveTab] = useState('summary'); // 'summary' | 'accelerator' | 'import'
       const [importText, setImportText] = useState('');
@@ -685,8 +756,13 @@
             return res.json();
           })
           .then(cloud => {
-            if (!cloud || !cloud.marketData) return;
+            if (!cloud || typeof cloud !== 'object') {
+              setCloudLoadState('error');
+              return;
+            }
             setLatestCloudData(cloud);
+            setCloudLoadState('loaded');
+            if (!cloud.marketData) return;
 
             const savedOverrides = cleanRetiredFromOverrides(safeStorageGetJSON('IBUK_MANUAL_OVERRIDES_V1', null));
             if (hasActiveOverrides(savedOverrides)) {
@@ -700,6 +776,7 @@
             }
           })
           .catch(() => {
+            setCloudLoadState('error');
             // 本地單獨開啟尚未連接 data.json 時靜默沿用本地數據
           });
       }, []);
@@ -728,6 +805,12 @@
           safeStorageRemove('IBUK_MANUAL_OVERRIDES_V1');
         }
       }, [manualOverrides]);
+
+      useEffect(() => {
+        if (activeTab !== 'import' && confirmResetOpen) {
+          setConfirmResetOpen(false);
+        }
+      }, [activeTab, confirmResetOpen]);
 
       // --- Sector Shield Layer 3 自動重置：僅依官方 T-1 收市價 >= MA200 永久歸零 belowMa200Buys（跳過暫時手動試算改價） ---
       useEffect(() => {
@@ -823,6 +906,9 @@
       const crudRow = useMemo(() => quantEngine.rows.find(r => r.ticker === 'CRUD'), [quantEngine.rows]);
       const accelTotalVal = (lqq3Row ? lqq3Row.mktVal : 0) + (crudRow ? crudRow.mktVal : 0);
       const accelTotalPct = totalNAV > 0 ? (accelTotalVal / totalNAV) * 100 : 0;
+
+      // 6. 雲端 data.json 新鮮度判定 (依 UK/LSE 交易日曆：0–1 TD 新鮮，≥2 TD 過時警示，缺失/損毀時間戳記警告)
+      const dataFreshness = useMemo(() => evaluateDataFreshness(latestCloudData), [latestCloudData]);
 
       // 行內修改處理（嚴格阻擋 <= 0 價格，防止 Infinity/NaN 股數計算）
       const handleCellEdit = (ticker, field, rawVal) => {
@@ -949,9 +1035,9 @@
         try {
           let gbpUsd = apiStatus.gbpUsdRate > 0 ? apiStatus.gbpUsdRate : 1.2991;
           try {
-            const fxChart = await fetchYahooChartWithFallback('GBPUSD=X');
-            if (fxChart.closes.length > 0 && fxChart.closes[fxChart.closes.length - 1] > 0) {
-              gbpUsd = fxChart.closes[fxChart.closes.length - 1];
+            const fxRate = await fetchYahooFxRateWithFallback('GBPUSD=X');
+            if (fxRate !== null && fxRate > 0) {
+              gbpUsd = Number(fxRate.toFixed(4));
             }
           } catch (fxErr) {
             console.warn('GBPUSD 匯率抓數失敗，沿用預設匯率:', fxErr);
@@ -1150,7 +1236,8 @@
       };
 
       const importJSON = (e) => {
-        const file = e.target.files[0];
+        const inputEl = e.target;
+        const file = inputEl.files && inputEl.files[0];
         if (!file) return;
         const reader = new FileReader();
         reader.onload = (event) => {
@@ -1183,7 +1270,11 @@
             setImportMsg({ type: 'error', text: '無效的 JSON 檔案格式。' });
           }
         };
+        reader.onerror = () => {
+          setImportMsg({ type: 'error', text: '讀取 JSON 檔案失敗，請重試。' });
+        };
         reader.readAsText(file);
+        inputEl.value = '';
       };
 
       const resetDefault = () => {
@@ -1193,8 +1284,33 @@
         setAccelConfig(INITIAL_ACCEL_CONFIG);
         setManualOverrides(null);
         setPendingCloudOverwrite(null);
+        setConfirmResetOpen(false);
         setImportMsg({ type: 'success', text: '已重置為 v3.0 基準數據（2026-12-04 快照）並清除手動修改紀錄！' });
       };
+
+      // 雲端資料新鮮度視覺狀態 (避免過時 ≥2 倫敦交易日或缺失快照時仍顯示綠燈)
+      const showFreshnessWarning = cloudLoadState !== 'loading' && dataFreshness.status !== 'fresh';
+      const isFreshnessCritical = showFreshnessWarning && dataFreshness.severity === 'critical';
+      const headerStatusDotClass = isFetchingApi
+        ? 'bg-amber-400 animate-ping'
+        : (apiStatus.type === 'error' || isFreshnessCritical)
+        ? 'bg-rose-500'
+        : showFreshnessWarning
+        ? 'bg-amber-400'
+        : 'bg-emerald-500 animate-pulse';
+      const headerFreshnessPill = !showFreshnessWarning
+        ? null
+        : dataFreshness.status === 'stale'
+        ? {
+            label: `過時 ${dataFreshness.tradingDaysElapsed}TD`,
+            cls: isFreshnessCritical
+              ? 'bg-rose-600/90 text-white border border-rose-400/50'
+              : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+          }
+        : {
+            label: dataFreshness.reason === 'MISSING_CLOUD_DATA' ? '未載入雲端' : '時間戳異常',
+            cls: 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+          };
 
       // CSH2 階梯視覺樣式 (對齊 Step 1 回補後之 effectiveLadderTier，避免與核心買入訊號矛盾)
       const csh2TierChanged = quantEngine.currentLadderTier !== quantEngine.effectiveLadderTier;
@@ -1249,9 +1365,29 @@
             </div>
 
             <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full md:w-auto">
-              <div className="text-xs text-slate-400 bg-slate-900 px-3 py-2 rounded-lg border border-slate-800 flex items-center gap-2 whitespace-nowrap">
-                <span className={`w-2 h-2 rounded-full ${apiStatus.type === 'error' ? 'bg-rose-500' : isFetchingApi ? 'bg-amber-400 animate-ping' : 'bg-emerald-500 animate-pulse'}`}></span>
+              <div
+                className={`text-xs text-slate-400 bg-slate-900 px-3 py-2 rounded-lg border flex items-center gap-2 whitespace-nowrap ${
+                  isFreshnessCritical
+                    ? 'border-rose-500/60'
+                    : showFreshnessWarning
+                    ? 'border-amber-500/50'
+                    : 'border-slate-800'
+                }`}
+                title={
+                  dataFreshness.status === 'stale'
+                    ? `雲端 data.json (${dataFreshness.updatedAt}) 已落後 ${dataFreshness.tradingDaysElapsed} 個倫敦交易日`
+                    : dataFreshness.status === 'unknown'
+                    ? '未能確認雲端 data.json 更新時間，請檢查同步狀態'
+                    : `雲端快照狀態正常 (${dataFreshness.tradingDaysElapsed ?? 0} 倫敦交易日內)`
+                }
+              >
+                <span className={`w-2 h-2 rounded-full shrink-0 ${headerStatusDotClass}`}></span>
                 更新: <span className="mono text-slate-200">{lastUpdated}</span>
+                {headerFreshnessPill && (
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${headerFreshnessPill.cls}`}>
+                    {headerFreshnessPill.label}
+                  </span>
+                )}
               </div>
               <button
                 onClick={fetchLiveMarketData}
@@ -1295,6 +1431,62 @@
               <span className="text-[11px] opacity-80 whitespace-nowrap">
                 * 嚴格零前瞻 T-1 官方收市價 (Wilder RSI / MA200 / DD20)
               </span>
+            </div>
+          )}
+
+          {/* 雲端 data.json 過時或缺失警示橫幅 (UK/LSE 交易日曆檢核) */}
+          {showFreshnessWarning && (
+            <div className={`mt-3 px-4 py-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-3 ${
+              isFreshnessCritical
+                ? 'bg-rose-950/60 border-rose-500/60 text-rose-200'
+                : 'bg-amber-950/50 border-amber-500/50 text-amber-200'
+            }`}>
+              <div className="flex items-start gap-2.5">
+                <i className={`fas ${isFreshnessCritical ? 'fa-exclamation-circle text-rose-400' : 'fa-clock text-amber-400'} mt-0.5 shrink-0`}></i>
+                <div className="space-y-0.5">
+                  <div className="font-bold flex flex-wrap items-center gap-2">
+                    <span>
+                      {dataFreshness.status === 'stale'
+                        ? `雲端 data.json 快照已過時（落後 ${dataFreshness.tradingDaysElapsed} 個倫敦交易日）`
+                        : dataFreshness.reason === 'MISSING_CLOUD_DATA'
+                        ? '尚未載入雲端 data.json，目前顯示本地快取／預設數據'
+                        : '雲端 data.json 時間戳記缺失或格式異常'}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
+                      isFreshnessCritical
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                    }`}>
+                      {dataFreshness.status === 'stale'
+                        ? `快照日期 ${dataFreshness.snapshotDate}`
+                        : dataFreshness.reason === 'MISSING_CLOUD_DATA'
+                        ? '離線 / 本地模式'
+                        : '待檢查同步'}
+                    </span>
+                  </div>
+                  <p className="opacity-90 leading-relaxed">
+                    {dataFreshness.status === 'stale'
+                      ? `最後雲端同步時間為 ${dataFreshness.updatedAt}（檢核基準日 ${dataFreshness.asOfDate} UTC）。目前 T-1 訊號可能已非最新，請先檢查 GitHub Actions 排程（daily_sync.yml）或點擊右側按鈕即時抓取 Yahoo LSE 行情。`
+                      : dataFreshness.reason === 'MISSING_CLOUD_DATA'
+                      ? '未能讀取 ./data.json（若為本地直接開啟檔案屬正常現象）。下單前請確認持倉與收市價均為最新。'
+                      : `偵測到異常時間戳記（${dataFreshness.updatedAt || '空值'}），無法驗證 T-1 數據新鮮度；下單前請先重新同步行情。`}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={fetchLiveMarketData}
+                disabled={isFetchingApi}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap ${
+                  isFetchingApi
+                    ? 'bg-slate-800 text-slate-400 border-slate-700 cursor-wait'
+                    : isFreshnessCritical
+                    ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-400/60'
+                    : 'bg-amber-600/80 hover:bg-amber-500 text-white border-amber-400/50'
+                }`}
+              >
+                <i className={`fas fa-sync-alt mr-1.5 ${isFetchingApi ? 'animate-spin' : ''}`}></i>
+                立即抓 Yahoo LSE 行情
+              </button>
             </div>
           )}
 
@@ -2311,14 +2503,45 @@
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-slate-800 flex justify-between items-center gap-2">
-                  <span className="text-xs text-slate-500">想恢復為系統預設的 v3.0 基準數據？</span>
-                  <button
-                    onClick={resetDefault}
-                    className="text-xs text-rose-400 hover:text-rose-300 underline whitespace-nowrap"
-                  >
-                    重置為 v3.0 預設快照
-                  </button>
+                <div className="pt-4 border-t border-slate-800 space-y-3">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
+                    <span className="text-xs text-slate-500">想恢復為系統預設的 v3.0 基準數據？</span>
+                    {!confirmResetOpen && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmResetOpen(true)}
+                        className="text-xs text-rose-400 hover:text-rose-300 underline whitespace-nowrap"
+                      >
+                        重置為 v3.0 預設快照
+                      </button>
+                    )}
+                  </div>
+                  {confirmResetOpen && (
+                    <div className="p-3.5 rounded-xl border border-rose-500/50 bg-rose-950/40 space-y-2.5 text-xs">
+                      <div className="flex items-start gap-2 text-rose-200">
+                        <i className="fas fa-exclamation-triangle text-rose-400 mt-0.5 shrink-0"></i>
+                        <p className="leading-relaxed">
+                          確定要重置？此操作將清除本地瀏覽器中所有手動修改、板塊盾牌冷卻日期／買入次數及雙引擎加速器追蹤日期，並恢復至 2026-12-04 預設基準快照。建議重置前先點擊上方「下載 JSON 備份檔」。
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetOpen(false)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-xs font-medium transition whitespace-nowrap"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          onClick={resetDefault}
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white border border-rose-400/60 text-xs font-bold transition whitespace-nowrap"
+                        >
+                          <i className="fas fa-trash-restore mr-1"></i> 確認重置為預設快照
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

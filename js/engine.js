@@ -228,6 +228,180 @@
       .map(([, closeVal]) => closeVal);
   }
 
+  // --- 24 小時外匯匯率萃取 (與 scripts/sync_portfolio.py extract_latest_fx_rate 100% 一致) ---
+  function asPositiveFinite(val) {
+    if (val === null || val === undefined || typeof val === 'boolean') return null;
+    if (typeof val === 'number') {
+      return Number.isFinite(val) && val > 0 ? val : null;
+    }
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (!trimmed) return null;
+      const n = Number(trimmed);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    }
+    return null;
+  }
+
+  function extractLatestFxRate(result) {
+    if (!result || typeof result !== 'object') return null;
+    const meta = (result.meta && typeof result.meta === 'object') ? result.meta : {};
+    const spot = asPositiveFinite(meta.regularMarketPrice);
+    if (spot !== null) return spot;
+
+    const quotes = Array.isArray(result.indicators?.quote) ? result.indicators.quote : [];
+    const rawCloses = Array.isArray(quotes[0]?.close) ? quotes[0].close : [];
+    for (let i = rawCloses.length - 1; i >= 0; i--) {
+      const cVal = asPositiveFinite(rawCloses[i]);
+      if (cVal !== null) return cVal;
+    }
+
+    for (const key of ['chartPreviousClose', 'previousClose']) {
+      const prev = asPositiveFinite(meta[key]);
+      if (prev !== null) return prev;
+    }
+    return null;
+  }
+
+  // --- 雲端 data.json 新鮮度檢核 (依英國 LSE 交易日曆判定：0-1 TD 新鮮 / >=2 TD 過時警告 / 缺失或無效時間戳記警告) ---
+  function parseUtcSnapshotDateStr(tsInput) {
+    if (tsInput instanceof Date) {
+      return Number.isFinite(tsInput.getTime()) ? formatUtcDateStr(tsInput) : null;
+    }
+    if (typeof tsInput !== 'string') return null;
+    const trimmed = tsInput.trim();
+    if (!trimmed) return null;
+
+    // 支援 "YYYY-MM-DD", "YYYY-MM-DD HH:MM UTC", "YYYY-MM-DD HH:MM:SS UTC", "YYYY-MM-DDTHH:MM:SSZ"
+    const utcMatch = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:\s*UTC|Z))?$/i.exec(trimmed);
+    if (utcMatch) {
+      const dateStr = `${utcMatch[1]}-${utcMatch[2]}-${utcMatch[3]}`;
+      if (parseUtcDateMs(dateStr) === null) return null;
+      if (utcMatch[4] !== undefined) {
+        const hh = Number(utcMatch[4]);
+        const mm = Number(utcMatch[5]);
+        const ss = utcMatch[6] !== undefined ? Number(utcMatch[6]) : 0;
+        if (hh > 23 || mm > 59 || ss > 59) return null;
+      }
+      return dateStr;
+    }
+
+    // 支援含明確時區偏移之 ISO 8601 (例: "2026-12-04T23:30:00-02:00") 並換算為 UTC 日期
+    const offsetMatch = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?([+-])(\d{2}):?(\d{2})$/.exec(trimmed);
+    if (offsetMatch) {
+      const dateStr = `${offsetMatch[1]}-${offsetMatch[2]}-${offsetMatch[3]}`;
+      const baseMs = parseUtcDateMs(dateStr);
+      if (baseMs === null) return null;
+      const hh = Number(offsetMatch[4]);
+      const mm = Number(offsetMatch[5]);
+      const ss = offsetMatch[6] !== undefined ? Number(offsetMatch[6]) : 0;
+      const sign = offsetMatch[7] === '+' ? 1 : -1;
+      const offH = Number(offsetMatch[8]);
+      const offM = Number(offsetMatch[9]);
+      if (hh > 23 || mm > 59 || ss > 59 || offH > 23 || offM > 59) return null;
+      const localMs = baseMs + ((hh * 3600 + mm * 60 + ss) * 1000);
+      const utcMs = localMs - (sign * (offH * 60 + offM) * 60000);
+      return formatUtcDateStr(utcMs);
+    }
+
+    return null;
+  }
+
+  function evaluateDataFreshness(cloud, asOfDateStr, holidays) {
+    const resolvedAsOfDate = (asOfDateStr === undefined || asOfDateStr === null || asOfDateStr === '')
+      ? getTodayUtcDateStr()
+      : parseUtcSnapshotDateStr(asOfDateStr);
+
+    if (!resolvedAsOfDate) {
+      return {
+        status: 'unknown',
+        severity: 'warning',
+        isFresh: false,
+        isStale: false,
+        tradingDaysElapsed: null,
+        snapshotDate: null,
+        asOfDate: null,
+        updatedAt: (cloud && typeof cloud === 'object' && typeof cloud.updatedAt === 'string') ? cloud.updatedAt : null,
+        reason: 'INVALID_AS_OF_DATE'
+      };
+    }
+
+    if (!cloud || typeof cloud !== 'object') {
+      return {
+        status: 'unknown',
+        severity: 'warning',
+        isFresh: false,
+        isStale: false,
+        tradingDaysElapsed: null,
+        snapshotDate: null,
+        asOfDate: resolvedAsOfDate,
+        updatedAt: null,
+        reason: 'MISSING_CLOUD_DATA'
+      };
+    }
+
+    const rawUpdatedAt = cloud.updatedAt;
+    if (rawUpdatedAt === undefined || rawUpdatedAt === null || (typeof rawUpdatedAt === 'string' && !rawUpdatedAt.trim())) {
+      return {
+        status: 'unknown',
+        severity: 'warning',
+        isFresh: false,
+        isStale: false,
+        tradingDaysElapsed: null,
+        snapshotDate: null,
+        asOfDate: resolvedAsOfDate,
+        updatedAt: null,
+        reason: 'MISSING_TIMESTAMP'
+      };
+    }
+
+    const snapshotDate = parseUtcSnapshotDateStr(rawUpdatedAt);
+    const updatedAtLabel = typeof rawUpdatedAt === 'string'
+      ? rawUpdatedAt.trim()
+      : (rawUpdatedAt instanceof Date && Number.isFinite(rawUpdatedAt.getTime()) ? rawUpdatedAt.toISOString() : String(rawUpdatedAt));
+
+    if (!snapshotDate) {
+      return {
+        status: 'unknown',
+        severity: 'warning',
+        isFresh: false,
+        isStale: false,
+        tradingDaysElapsed: null,
+        snapshotDate: null,
+        asOfDate: resolvedAsOfDate,
+        updatedAt: updatedAtLabel,
+        reason: 'INVALID_TIMESTAMP'
+      };
+    }
+
+    const tradingDaysElapsed = calcTradingDays(snapshotDate, resolvedAsOfDate, holidays);
+    if (tradingDaysElapsed <= 1) {
+      return {
+        status: 'fresh',
+        severity: 'ok',
+        isFresh: true,
+        isStale: false,
+        tradingDaysElapsed,
+        snapshotDate,
+        asOfDate: resolvedAsOfDate,
+        updatedAt: updatedAtLabel,
+        reason: 'FRESH'
+      };
+    }
+
+    return {
+      status: 'stale',
+      severity: tradingDaysElapsed >= 5 ? 'critical' : 'warning',
+      isFresh: false,
+      isStale: true,
+      tradingDaysElapsed,
+      snapshotDate,
+      asOfDate: resolvedAsOfDate,
+      updatedAt: updatedAtLabel,
+      reason: 'STALE_DATA'
+    };
+  }
+
   // --- CSV / 剪貼簿匯入純函數工具 (支援雙引號含千分位逗號、安全 LSE 代號標準化、精準均價/成本判別) ---
   function parseCsvLine(line) {
     if (typeof line !== 'string') return [];
@@ -1082,6 +1256,8 @@
     fmtNum,
     computeExcelIndicators,
     extractCompletedDailyCloses,
+    extractLatestFxRate,
+    evaluateDataFreshness,
     parseCsvLine,
     parseNumericField,
     normalizeTickerSymbol,
